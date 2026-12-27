@@ -23,6 +23,10 @@ const SWAP_GRACE: Duration = Duration::from_secs(60);
 /// Well below the shortest lease a gateway may use by default (120 s).
 const ROUTE_RENEWAL: Duration = Duration::from_secs(35);
 const CRITICAL_PERCENT: f64 = 12.0;
+/// Held as a lock by the thread that reads the buttons.
+const LISTENING: &str = "listening";
+/// A dark screen without working buttons is brought back after this time.
+const DEAF_LIMIT: Duration = Duration::from_secs(30);
 
 pub fn start(machine: &Machine) -> Result<()> {
     if is_active(machine) {
@@ -92,62 +96,102 @@ impl PowerPolicy {
     }
 }
 
-/// Body of the guard unit.
-pub fn run(machine: &Machine) -> Result<()> {
-    let device = gesture::device(machine);
-    let (sender, keys) = mpsc::channel();
-    match device {
-        Some(path) => {
-            std::thread::spawn(move || {
-                if let Err(error) = gesture::listen(path, sender) {
-                    eprintln!("lost the volume buttons: {error}");
-                    // systemd restarts the unit, which finds the device again after a hotplug.
-                    std::process::exit(1);
-                }
-            });
-        }
-        None => {
-            eprintln!("the volume buttons are not readable, the gesture is unavailable");
-            std::mem::forget(sender);
-        }
+/// True while the guard really reads the buttons. The lock ends with the process that holds it.
+pub fn hears_buttons(machine: &Machine) -> bool {
+    if gesture::device(machine).is_none() {
+        return false;
     }
-    // On its own thread: a slow gateway must not delay the buttons.
-    std::thread::spawn({
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let lock = state::lock_file(machine, LISTENING);
+        if lock.is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Body of the guard unit. Everything slow has its own thread, so nothing delays the buttons.
+pub fn run(machine: &Machine) -> Result<()> {
+    let (sender, keys) = mpsc::channel();
+    let background = |work: Box<dyn FnOnce(&Machine) + Send>| {
         let machine = machine.clone();
-        move || loop {
-            renew_routes(&machine);
+        std::thread::spawn(move || work(&machine));
+    };
+    background(Box::new(move |machine| keep_listening(machine, &sender)));
+    background(Box::new(watch_power));
+    background(Box::new(|machine| {
+        loop {
+            renew_routes(machine);
             std::thread::sleep(ROUTE_RENEWAL);
         }
-    });
+    }));
     let mut chord = gesture::Chord::default();
-    let mut policy = PowerPolicy::default();
-    let mut next_poll = Instant::now();
     loop {
-        if let Ok(key) = keys.recv_timeout(Duration::from_millis(250)) {
-            chord.feed(key, Instant::now());
+        let mut held = false;
+        if let Ok((key, at)) = keys.recv_timeout(Duration::from_millis(250)) {
+            held |= chord.observe(key, at);
+            for (key, at) in keys.try_iter() {
+                held |= chord.observe(key, at);
+            }
         }
-        if chord.completed(Instant::now()) {
+        if chord.completed(Instant::now()) || held {
             eprintln!("volume buttons held, restoring the screen");
             if let Err(error) = on_gesture(machine) {
                 eprintln!("restore failed: {error}");
             }
         }
-        if Instant::now() >= next_poll {
-            next_poll = Instant::now() + POWER_POLL;
-            let snapshot = telemetry::gather(machine);
-            let step = policy.step(snapshot.power.ac, snapshot.power.battery_percent.value, Instant::now());
-            if let Err(error) = on_power(machine, step, &snapshot).and_then(|()| on_media(machine)) {
-                eprintln!("guard: {error}");
+    }
+}
+
+/// Finds the buttons again after a session change or a lost device. A dark screen whose buttons
+/// stay gone is switched on, because `headless` may have relied on them.
+fn keep_listening(machine: &Machine, sender: &mpsc::Sender<(gesture::Key, Instant)>) {
+    let mut lost: Option<Instant> = None;
+    loop {
+        if let Some(path) = gesture::device(machine) {
+            let _listening = state::lock(machine, LISTENING);
+            eprintln!("listening to the volume buttons");
+            if let Err(error) = gesture::listen(path, sender) {
+                eprintln!("lost the volume buttons: {error}");
+            }
+            lost = Some(Instant::now());
+        }
+        if lost.is_some_and(|since| since.elapsed() >= DEAF_LIMIT) && state::load(machine).dark {
+            eprintln!("the volume buttons did not come back, restoring the screen");
+            match screen::light(machine) {
+                Ok(_) => lost = None,
+                Err(error) => eprintln!("restore failed: {error}"),
             }
         }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+fn watch_power(machine: &Machine) {
+    let mut policy = PowerPolicy::default();
+    loop {
+        let snapshot = telemetry::gather(machine);
+        let step = policy.step(snapshot.power.ac, snapshot.power.battery_percent.value, Instant::now());
+        if let Err(error) = on_power(machine, step, &snapshot).and_then(|()| on_media(machine)) {
+            eprintln!("guard: {error}");
+        }
+        std::thread::sleep(POWER_POLL);
     }
 }
 
 /// Extends the public route of every healthy server. An unhealthy one loses it when the lease ends.
 fn renew_routes(machine: &Machine) {
-    let session = state::load(machine);
     let config = Config::load_default().unwrap_or_default();
-    for route in session.resources.iter().filter(|r| r.kind == ResourceKind::Route) {
+    for route in state::load(machine).resources.iter().filter(|r| r.kind == ResourceKind::Route) {
+        let Ok(_lock) = state::lock(machine, gateway::LOCK) else { continue };
+        // `net hide` may have closed it since the list was read.
+        if !state::load(machine).uses(ResourceKind::Route, &route.name) {
+            continue;
+        }
         let renewed = config
             .server(&route.name)
             .and_then(|server| Service::new(machine, &route.name, server).probe())

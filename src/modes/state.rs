@@ -42,6 +42,9 @@ pub struct Resource {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub version: u32,
+    /// Holds, services and darkness end with the boot that they belong to.
+    #[serde(default)]
+    pub boot: String,
     /// Grows with every display decision. A timer or job holding an older number must not act.
     pub generation: u64,
     pub intent: Intent,
@@ -77,10 +80,15 @@ pub fn file(machine: &Machine) -> PathBuf {
 }
 
 /// Missing, damaged or newer state must never block recovery, so all of them read as a fresh one.
+/// After a reboot only the generation and the proven gesture are still true.
 pub fn load(machine: &Machine) -> Session {
+    let boot = machine.read("/proc/sys/kernel/random/boot_id").unwrap_or_default();
     match store::read_json::<Session>(&file(machine)) {
-        Ok(Some(session)) if session.version == VERSION => session,
-        _ => Session { version: VERSION, ..Session::default() },
+        Ok(Some(session)) if session.version == VERSION && session.boot == boot => session,
+        Ok(Some(Session { version: VERSION, generation, gesture_proven_at, .. })) => {
+            Session { version: VERSION, boot, generation, gesture_proven_at, ..Session::default() }
+        }
+        _ => Session { version: VERSION, boot, ..Session::default() },
     }
 }
 

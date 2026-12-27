@@ -49,6 +49,17 @@ has just brought back.
 **Going dark comes last.** First the sleep hold, then the guard with the button gesture, then a timed
 restore on the Deck, then the display. The result is read from the kernel, not assumed.
 
+**Buttons only count when somebody listens.** The guard holds a file lock while it reads the volume
+buttons. Without that lock, or without one proven use, the timer stays armed. If the buttons
+disappear during a dark session, the guard switches the screen on.
+
+**Lighting needs nothing else.** A full disk, a lost network or a broken state file is logged, but the
+screen is switched on anyway. `down` reports an error and keeps buttons and timer if the screen does
+not come back.
+
+**A reboot ends a session.** The saved state carries the boot ID. Holds, ownership and darkness of an
+earlier boot do not count, the proven gesture does.
+
 **Holds are processes.** Each hold is a `systemd-inhibit` unit with an owner and a reason. When the
 unit ends, the hold is gone, whatever happened to deckctl. `status` reads them from logind and also
 shows foreign ones.

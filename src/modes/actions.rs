@@ -20,7 +20,10 @@ use crate::transport::OnEvent;
 const UNCONFIRMED: Duration = Duration::from_secs(45);
 /// How long the screen may stay dark before the button gesture has been proven once.
 const UNPROVEN: Duration = Duration::from_secs(20 * 60);
+/// Retry after a session ended with a screen that did not come back.
+const RETRY: Duration = Duration::from_secs(30);
 const HEADLESS_HOLD: &str = "headless";
+const AGENTS_HOLD: &str = "agents";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case")]
@@ -92,7 +95,12 @@ pub fn perform(machine: &Machine, config: &Config, action: &Action, report: OnEv
         Action::Portable => run.portable(),
         Action::Media => run.media(),
         Action::ServerStart { server } => run.start(server).map(|reused| json!({ "server": server, "reused": reused })),
-        Action::ServerStop { server, countdown } => run.stop(server, *countdown),
+        Action::ServerStop { server, countdown } => {
+            run.close_route(server);
+            let result = run.stop(server, *countdown)?;
+            run.unhold(&host_hold(server))?;
+            Ok(result)
+        }
         Action::ServerRestart { server, countdown } => {
             run.stop(server, *countdown)?;
             run.start(server).map(|_| json!({ "server": server }))
@@ -122,14 +130,20 @@ impl Run<'_> {
         Ok(Service::new(self.machine, name, self.config.server(name)?))
     }
 
-    fn hold(&mut self, owner: &str, why: &str) -> Result<()> {
+    /// Returns whether the hold is new, so a failed step only takes back its own.
+    fn hold(&mut self, owner: &str, why: &str) -> Result<bool> {
         let new = holds::acquire(self.machine, owner, why)?;
         // A hold from an earlier session is still deckctl's own, so it is never "reused".
         state::update(self.machine, |s| s.track(ResourceKind::Hold, owner, false))?;
         if new {
             self.info(format!("holding the Deck awake: {why}"));
         }
-        Ok(())
+        Ok(new)
+    }
+
+    fn unhold(&mut self, owner: &str) -> Result<()> {
+        holds::release(self.machine, owner)?;
+        state::update(self.machine, |s| s.forget(ResourceKind::Hold, owner))
     }
 
     /// Hold, guard and a timed way back first. The panel goes dark last.
@@ -140,37 +154,57 @@ impl Run<'_> {
             return Err(Error::refused(format!("game {} is running", game.appid))
                 .hint("quit it first, deckctl does not hide a running game"));
         }
-        self.hold(HEADLESS_HOLD, "headless mode")?;
+        let new = self.hold(HEADLESS_HOLD, "headless mode")?;
+        let result = self.go_dark(intent, snapshot.session);
+        if new && result.is_err() {
+            self.unhold(HEADLESS_HOLD)?;
+        }
+        result
+    }
+
+    fn go_dark(&mut self, intent: Intent, session: SessionKind) -> Result<Value> {
         guard::start(self.machine)?;
-        let generation = screen::claim_dark(self.machine)?;
+        let generation = screen::claim_with_timer(self.machine, UNCONFIRMED)?;
         state::update(self.machine, |s| s.intent = intent)?;
-        screen::arm_restore(self.machine, generation, UNCONFIRMED)?;
         self.info("switching every display off");
-        if let Err(error) = screen::darken(self.machine, snapshot.session, generation) {
-            screen::disarm_restore(self.machine, generation);
-            if state::load(self.machine).generation == generation {
-                let _ = screen::light(self.machine);
+        if let Err(error) = screen::darken(self.machine, session, generation) {
+            // The switch may have worked and only its answer got lost, so ask for light again.
+            if state::load(self.machine).generation == generation
+                && let Err(error) = screen::light(self.machine)
+            {
+                self.warn(format!("the display does not react, the Deck tries again on its own: {}", error.message));
             }
-            self.warn(format!("the screen is still on: {}", error.message));
+            self.warn(format!("not dark: {}", error.message));
             return Ok(json!({ "dark": false, "degraded": error.message }));
         }
-        let gesture_ready = gesture::device(self.machine).is_some();
+        let gesture_ready = guard::hears_buttons(self.machine);
         let proven = state::load(self.machine).gesture_proven_at.is_some() && gesture_ready;
-        if proven {
+        let timed_restore = if proven {
             screen::disarm_restore(self.machine, generation);
             self.info(format!("displays are off. To bring them back, {}", gesture::DESCRIPTION));
-        } else {
-            // Replace the short timer by a long one instead of leaving no local way back.
-            screen::disarm_restore(self.machine, generation);
-            screen::arm_restore(self.machine, generation, UNPROVEN)?;
+            None
+        } else if let Err(error) = screen::extend_restore(self.machine, generation, UNPROVEN) {
             self.warn(format!(
-                "displays are off for {} minutes only, because the button gesture was never proven. Run `deckctl recover test` once",
-                UNPROVEN.as_secs() / 60
+                "the screen comes back in {} seconds, no longer timer could be set: {}",
+                UNCONFIRMED.as_secs(),
+                error.message
             ));
-        }
-        Ok(
-            json!({ "dark": true, "generation": generation, "gesture_ready": gesture_ready, "timed_restore_seconds": if proven { Value::Null } else { json!(UNPROVEN.as_secs()) } }),
-        )
+            Some(UNCONFIRMED.as_secs())
+        } else {
+            let reason = if gesture_ready {
+                "because the button gesture was never proven. Run `deckctl recover test` once"
+            } else {
+                "because the volume buttons are not readable"
+            };
+            self.warn(format!("displays are off for {} minutes only, {reason}", UNPROVEN.as_secs() / 60));
+            Some(UNPROVEN.as_secs())
+        };
+        Ok(json!({
+            "dark": true,
+            "generation": generation,
+            "gesture_ready": gesture_ready,
+            "timed_restore_seconds": timed_restore,
+        }))
     }
 
     fn preflight(&mut self, name: &str, snapshot: &Snapshot) -> Result<()> {
@@ -206,27 +240,26 @@ impl Run<'_> {
 
     fn host(&mut self, name: &str) -> Result<Value> {
         let config = self.config.server(name)?.clone();
-        let owner = format!("host-{name}");
+        let owner = host_hold(name);
         if config.keep_awake {
             self.hold(&owner, &format!("hosting {name}"))?;
         }
-        guard::start(self.machine)?;
-        let reused = match self.start(name) {
+        let started = guard::start(self.machine).and_then(|()| self.start(name));
+        let reused = match started {
             Ok(reused) => reused,
             Err(error) => {
                 // Nothing is hosted, so the hold for it must go. A route is only requested later.
                 if !self.service(name)?.is_active() {
-                    holds::release(self.machine, &owner)?;
-                    state::update(self.machine, |s| {
-                        s.forget(ResourceKind::Hold, &owner);
-                        s.forget(ResourceKind::Service, name);
-                    })?;
+                    self.unhold(&owner)?;
+                    state::update(self.machine, |s| s.forget(ResourceKind::Service, name))?;
                 }
                 return Err(error);
             }
         };
-        if config.public {
-            self.open_route(name)?;
+        if config.public
+            && let Err(error) = self.open_route(name)
+        {
+            self.warn(format!("{name} runs, but it is not public: {}", error.message));
         }
         // From here on the world is healthy. A network or display problem must not take it down.
         let public = config.public_address.as_deref().map(|address| self.check_public(name, address));
@@ -244,6 +277,7 @@ impl Run<'_> {
     fn open_route(&mut self, name: &str) -> Result<()> {
         // Tracked first, so `down` also closes a route whose answer got lost.
         state::update(self.machine, |s| s.track(ResourceKind::Route, name, false))?;
+        let _lock = state::lock(self.machine, crate::gateway::LOCK)?;
         crate::gateway::renew(self.config, name)?;
         self.info(format!("the gateway forwards to {name} while this Deck keeps renewing it"));
         Ok(())
@@ -275,10 +309,20 @@ impl Run<'_> {
     }
 
     fn hide(&mut self, name: &str) -> Result<Value> {
-        // Forgotten first, so the guard cannot renew it in between.
+        // The guard renews under the same lock, so it cannot reopen what is being closed here.
+        let _lock = state::lock(self.machine, crate::gateway::LOCK)?;
         state::update(self.machine, |s| s.forget(ResourceKind::Route, name))?;
         crate::gateway::release(self.config, name)?;
         Ok(json!({ "server": name, "public": false }))
+    }
+
+    /// An unreachable gateway closes the route itself when the lease ends.
+    fn close_route(&mut self, name: &str) {
+        if state::load(self.machine).uses(ResourceKind::Route, name)
+            && let Err(error) = self.hide(name)
+        {
+            self.warn(format!("the route closes when its lease ends: {}", error.message));
+        }
     }
 
     fn benchmark(&mut self, project: &str, seconds: u64, place: Option<Place>) -> Result<Value> {
@@ -291,10 +335,19 @@ impl Run<'_> {
 
     fn work(&mut self) -> Result<Value> {
         work_ready(self.machine, self.config)?;
+        let before = crate::agents::admission(self.machine);
+        // Outlives `play`, so running jobs are not suspended when the screen comes back.
+        let new = self.hold(AGENTS_HOLD, "agents may work")?;
         crate::agents::set_admission(self.machine, crate::agents::Admission::Enabled)?;
         state::update(self.machine, |s| s.track(ResourceKind::Agents, "agents", false))?;
         self.info("accepting new agent jobs");
-        self.headless(Intent::Work)
+        let result = self.headless(Intent::Work);
+        if result.is_err() && new {
+            crate::agents::set_admission(self.machine, before)?;
+            state::update(self.machine, |s| s.forget(ResourceKind::Agents, "agents"))?;
+            self.unhold(AGENTS_HOLD)?;
+        }
+        result
     }
 
     /// Makes a session visible. Services, routes and their holds stay exactly as they are.
@@ -359,7 +412,9 @@ impl Run<'_> {
         }
         if countdown > 0 && service.players().is_ok_and(|p| p.online > 0) {
             self.info(format!("warning players, stopping in {countdown} s"));
-            service.countdown(countdown)?;
+            if let Err(error) = service.countdown(countdown) {
+                self.warn(format!("players could not be warned: {}", error.message));
+            }
         }
         self.info(match self.config.server(name)?.kind {
             ServerKind::MinecraftJava => format!("saving and stopping {name}"),
@@ -370,23 +425,22 @@ impl Run<'_> {
         Ok(json!({ "server": name, "stopped": true }))
     }
 
-    /// Ends only what this session started: routes first, then services, then holds.
+    /// Ends only what this session started: routes first, then services, then holds. One failing
+    /// step must not keep the rest alive, so problems are collected and reported at the end.
     fn down(&mut self, countdown: u64, include_reused: bool) -> Result<Value> {
         let session = state::load(self.machine);
+        let of_kind = |kind| session.resources.iter().filter(move |r| r.kind == kind);
+        let mut problems = Vec::new();
         let mut kept = Vec::new();
-        for resource in &session.resources {
-            match resource.kind {
-                ResourceKind::Route => {
-                    // An unreachable gateway closes the route itself when the lease ends.
-                    if let Err(error) = self.hide(&resource.name) {
-                        self.warn(format!("the route closes when its lease ends: {}", error.message));
-                    }
-                }
-                ResourceKind::Agents => crate::agents::set_admission(self.machine, crate::agents::Admission::Draining)?,
-                ResourceKind::Service | ResourceKind::Hold => {}
-            }
+        for resource in of_kind(ResourceKind::Route) {
+            self.close_route(&resource.name);
         }
-        for resource in session.resources.iter().filter(|r| r.kind == ResourceKind::Service) {
+        if of_kind(ResourceKind::Agents).next().is_some()
+            && let Err(error) = crate::agents::set_admission(self.machine, crate::agents::Admission::Draining)
+        {
+            problems.push(format!("agent jobs are still accepted: {}", error.message));
+        }
+        for resource in of_kind(ResourceKind::Service) {
             if resource.reused && !include_reused {
                 if self.config.server(&resource.name).is_ok_and(|c| c.kind == ServerKind::MinecraftJava) {
                     // It may lose power soon or freeze in a suspend, so at least its world is on disk.
@@ -394,28 +448,36 @@ impl Run<'_> {
                 }
                 self.info(format!("{} ran before this session, leaving it running", resource.name));
                 kept.push(resource.name.clone());
-            } else {
-                self.stop(&resource.name, countdown)?;
+            } else if let Err(error) = self.stop(&resource.name, countdown) {
+                problems.push(format!("{} did not stop: {}", resource.name, error.message));
             }
         }
-        for resource in session.resources.iter().filter(|r| r.kind == ResourceKind::Hold) {
-            holds::release(self.machine, &resource.name)?;
-        }
-        // Also catches holds whose record was lost.
+        // By name pattern, so holds whose record was lost end too.
         self.machine.run(self.machine.user_systemctl(["stop", "deckctl-hold-*"]))?;
+        if !holds::all_released(self.machine) {
+            problems.push("a sleep hold is still active".into());
+        }
         state::update(self.machine, |s| {
-            s.resources.clear();
+            // A service that did not stop stays on record, so the next `down` tries again.
+            s.resources.retain(|r| r.kind == ResourceKind::Service && !kept.contains(&r.name));
             s.intent = Intent::Handheld;
         })?;
-        if session.dark
+        // Also after an earlier attempt that recorded "on" but left the panel off.
+        if (session.dark || display::is_dark(self.machine))
             && let Err(error) = screen::light(self.machine)
         {
-            self.warn(format!("could not switch the screen on: {}", error.message));
+            problems.push(format!("the screen did not come back: {}", error.message));
         }
-        if !state::load(self.machine).dark {
+        if display::is_dark(self.machine) {
+            // The buttons and a timer stay, because they are the only way back now.
+            screen::arm_restore(self.machine, state::load(self.machine).generation, RETRY)?;
+        } else {
             self.machine.run(self.machine.user_systemctl(["stop", "deckctl-restore-*"]))?;
+            guard::stop(self.machine)?;
         }
-        guard::stop(self.machine)?;
+        if !problems.is_empty() {
+            return Err(Error::command(problems.join(". ")).hint("run `deckctl down` again, or `deckctl recover`"));
+        }
         let holds = holds::blocking_sleep(self.machine);
         self.info(if holds.is_empty() {
             "nothing of deckctl's keeps the Deck awake any more".into()
@@ -428,6 +490,7 @@ impl Run<'_> {
     /// Battery first: no new agent work, no headless hold. Running worlds are reported, not ended.
     fn portable(&mut self) -> Result<Value> {
         crate::agents::set_admission(self.machine, crate::agents::Admission::Draining)?;
+        self.unhold(AGENTS_HOLD)?;
         let result = self.show(SessionKind::Gamescope)?;
         for (name, _) in self.services() {
             self.warn(format!("{name} is still running and uses battery, stop it with `deckctl server stop {name}`"));
@@ -446,14 +509,14 @@ impl Run<'_> {
     /// Goes dark for a short, timed moment so a person can prove the button gesture.
     fn recovery_test(&mut self) -> Result<Value> {
         const WINDOW: Duration = Duration::from_secs(30);
-        if gesture::device(self.machine).is_none() {
-            return Err(Error::unsupported("this user cannot read the volume buttons"));
-        }
         let snapshot = telemetry::gather(self.machine);
         guard::start(self.machine)?;
+        if !guard::hears_buttons(self.machine) {
+            return Err(Error::unsupported("the guard cannot read the volume buttons")
+                .hint("run `deckctl down` and try again while the Deck shows Gaming Mode or the desktop"));
+        }
         let was_dark = state::load(self.machine).dark;
-        let generation = screen::claim_dark(self.machine)?;
-        screen::arm_restore(self.machine, generation, WINDOW)?;
+        let generation = screen::claim_with_timer(self.machine, WINDOW)?;
         self.info(format!("going dark for {} s. Now {}", WINDOW.as_secs(), gesture::DESCRIPTION));
         screen::darken(self.machine, snapshot.session, generation)?;
         let started = std::time::Instant::now();
@@ -488,30 +551,21 @@ pub fn work_ready(machine: &Machine, config: &Config) -> Result<()> {
         .hint("see `deckctl t3 doctor`"))
 }
 
-/// Independent of config, network, saved state and running jobs.
+/// Independent of config, network, saved state and running jobs. Timers and buttons stay active
+/// until the screen is really on.
 pub fn recover(machine: &Machine) -> Result<Value> {
     let mut steps = Vec::new();
     // Damaged state loads as a fresh one. The clock keeps the new number above any older timer.
-    state::update(machine, |s| {
+    let recorded = state::update(machine, |s| {
         s.generation = (s.generation + 1).max(crate::store::now() as u64);
         s.dark = false;
         s.intent = Intent::Handheld;
         s.forget(ResourceKind::Hold, HEADLESS_HOLD);
-    })?;
-    let units = machine.check(machine.user_systemctl([
-        "list-units",
-        "--plain",
-        "--no-legend",
-        "--all",
-        "deckctl-job-*",
-        "deckctl-restore-*",
-        "deckctl-hold-headless.service",
-    ]));
-    for unit in units.unwrap_or_default().lines().filter_map(|l| l.split_whitespace().next()) {
-        if machine.run(machine.user_systemctl(["stop", unit])).is_ok_and(|o| o.ok()) {
-            steps.push(format!("stopped {unit}"));
-        }
+    });
+    if let Err(error) = recorded {
+        steps.push(format!("the state cannot be saved: {}", error.message));
     }
+    stop_units(machine, "deckctl-job-*", &mut steps);
     let session = telemetry::gather(machine).session;
     if display::backend(session).is_err() {
         machine
@@ -525,5 +579,26 @@ pub fn recover(machine: &Machine) -> Result<Value> {
     if display::ensure_visible_brightness(machine) {
         steps.push("raised the brightness from almost zero".into());
     }
+    stop_units(machine, "deckctl-restore-*", &mut steps);
+    stop_units(machine, "deckctl-hold-headless.service", &mut steps);
     Ok(json!({ "steps": steps }))
+}
+
+/// Leaves backups and benchmarks alone: they do not touch the screen, and a killed backup would
+/// leave the world's saving switched off.
+fn stop_units(machine: &Machine, pattern: &str, steps: &mut Vec<String>) {
+    let units = machine.check(machine.user_systemctl(["list-units", "--plain", "--no-legend", "--all", pattern]));
+    for unit in units.unwrap_or_default().lines().filter_map(|l| l.split_whitespace().next()) {
+        let harmless = unit
+            .strip_prefix("deckctl-job-")
+            .and_then(|id| super::jobs::get(machine, id.trim_end_matches(".service")).ok())
+            .is_some_and(|job| matches!(job.action, Action::Backup { .. } | Action::Benchmark { .. }));
+        if !harmless && machine.run(machine.user_systemctl(["stop", unit])).is_ok_and(|o| o.ok()) {
+            steps.push(format!("stopped {unit}"));
+        }
+    }
+}
+
+fn host_hold(server: &str) -> String {
+    format!("host-{server}")
 }

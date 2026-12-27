@@ -15,6 +15,8 @@ use lease::{Reply, RouteRequest};
 
 /// A key that can do nothing but renew and release predefined routes.
 const KEY: &str = ".ssh/deckctl_gateway";
+/// Name of the lock on the Deck that keeps a renewal from overtaking a release.
+pub const LOCK: &str = "routes";
 pub const SETUP: &str = include_str!("../../deploy/gateway/setup.sh");
 
 /// Public half of the Deck's gateway key. Creates the pair on first use, the private half never leaves.
@@ -113,7 +115,7 @@ pub fn serve() -> Result<()> {
     // The timer and the Deck may arrive together, and both rewrite the lease file.
     let lock = std::fs::File::create("/var/lib/deckctl/lock").map_err(|e| Error::io("/var/lib/deckctl/lock", e))?;
     lock.lock().map_err(|e| Error::io("lease lock", e))?;
-    let reply = lease::Gateway::open(&RealRunner)?.handle(&request)?;
+    let reply = lease::Gateway::open(&RealRunner).handle(&request)?;
     println!("{}", serde_json::to_string(&reply)?);
     Ok(())
 }

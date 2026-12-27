@@ -16,6 +16,9 @@ pub struct SaveBackup {
     pub id: String,
     pub path: String,
     pub size_bytes: u64,
+    /// Folders that are links to somewhere else. They may hold far more than saves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_links: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,18 +40,20 @@ fn cloud_folders(machine: &Machine, appid: u64) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Paths relative to the home directory or absolute on other disks.
-fn locations(machine: &Machine, appid: u64) -> Result<Vec<PathBuf>> {
+/// Save folders, and folders left out because they are links. Tar would store only the link, while
+/// clearing the folder before a restore would empty the place it points to.
+fn locations(machine: &Machine, appid: u64) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let mut found = cloud_folders(machine, appid);
     if let Some(prefix) = super::proton(machine, appid)?.prefix {
         let user = PathBuf::from(prefix).join("drive_c/users/steamuser");
         found.extend(PREFIX_FOLDERS.iter().map(|f| user.join(f)).filter(|path| path.is_dir()));
     }
-    if found.is_empty() {
+    let (links, folders): (Vec<_>, Vec<_>) = found.into_iter().partition(|path| path.is_symlink());
+    if folders.is_empty() {
         return Err(Error::not_found(format!("found no known save location for {appid}"))
             .hint("native Linux games keep saves wherever they like, use `deckctl pull` for those"));
     }
-    Ok(found)
+    Ok((folders, links))
 }
 
 fn require_stopped(machine: &Machine, appid: u64) -> Result<()> {
@@ -60,7 +65,7 @@ fn require_stopped(machine: &Machine, appid: u64) -> Result<()> {
 
 pub fn backup(machine: &Machine, appid: u64) -> Result<SaveBackup> {
     require_stopped(machine, appid)?;
-    let locations = locations(machine, appid)?;
+    let (folders, links) = locations(machine, appid)?;
     let target = root(machine, appid);
     fs::create_dir_all(&target).map_err(|e| Error::io(target.display(), e))?;
     let id = unused_id(&target);
@@ -68,7 +73,7 @@ pub fn backup(machine: &Machine, appid: u64) -> Result<SaveBackup> {
     let mut args: Vec<String> = ["--zstd", "-P", "--exclude=*/AppData/Local/Temp", "-cf"].map(String::from).to_vec();
     args.push(partial.to_string_lossy().into_owned());
     args.push("--".into());
-    args.extend(locations.iter().map(|p| p.to_string_lossy().into_owned()));
+    args.extend(folders.iter().map(|p| p.to_string_lossy().into_owned()));
     if let Err(error) = machine.check(Cmd::new("tar", args).timeout(1800)) {
         let _ = fs::remove_file(&partial);
         return Err(error);
@@ -76,7 +81,8 @@ pub fn backup(machine: &Machine, appid: u64) -> Result<SaveBackup> {
     let path = target.join(format!("{id}.tar.zst"));
     fs::rename(&partial, &path).map_err(|e| Error::io(path.display(), e))?;
     let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    Ok(SaveBackup { id, path: path.display().to_string(), size_bytes })
+    let skipped_links = links.iter().map(|p| p.display().to_string()).collect();
+    Ok(SaveBackup { id, path: path.display().to_string(), size_bytes, skipped_links })
 }
 
 /// Two backups within one second must not share a name.
@@ -95,6 +101,7 @@ pub fn list_all(machine: &Machine, appid: u64) -> Vec<SaveBackup> {
                 id: name(&path).strip_suffix(".tar.zst")?.to_string(),
                 size_bytes: fs::metadata(&path).ok()?.len(),
                 path: path.display().to_string(),
+                skipped_links: Vec::new(),
             })
         })
         .collect();
@@ -114,7 +121,7 @@ pub fn restore(machine: &Machine, appid: u64, id: &str, accept_cloud: bool) -> R
             .hint("add --accept-cloud-conflict, then pick the local files if Steam asks"));
     }
     let safety_copy = backup(machine, appid)?;
-    for location in locations(machine, appid)? {
+    for location in locations(machine, appid)?.0 {
         clear(&location)?;
     }
     let args = ["--zstd", "-P", "-xf", &restored.path].map(String::from);
@@ -176,5 +183,21 @@ mod tests {
         restore(&machine, 620, &result.safety_copy.id, true).unwrap();
         assert_eq!(fs::read_to_string(folder.join("slot2")).unwrap(), "new");
         assert!(backup(&machine, 999).is_err());
+    }
+
+    #[test]
+    fn a_linked_folder_is_neither_copied_nor_emptied() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = deck(dir.path());
+        let user = dir.path().join("home/deck/.local/share/Steam/steamapps/compatdata/620/pfx/drive_c/users/steamuser");
+        let documents = dir.path().join("home/deck/Documents");
+        fs::create_dir_all(&user).unwrap();
+        fs::create_dir_all(&documents).unwrap();
+        fs::write(documents.join("thesis.txt"), "years of work").unwrap();
+        std::os::unix::fs::symlink(&documents, user.join("Documents")).unwrap();
+        let first = backup(&machine, 620).unwrap();
+        assert_eq!(first.skipped_links.len(), 1);
+        restore(&machine, 620, &first.id, true).unwrap();
+        assert_eq!(fs::read_to_string(documents.join("thesis.txt")).unwrap(), "years of work");
     }
 }

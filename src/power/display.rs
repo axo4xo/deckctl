@@ -112,6 +112,11 @@ pub fn is_lit(machine: &Machine) -> bool {
     telemetry::displays(machine).iter().any(|d| d.connected == Tri::Yes && d.lit == Tri::Yes)
 }
 
+/// Certainly off. An unreadable or missing output is not dark.
+pub fn is_dark(machine: &Machine) -> bool {
+    !is_lit(machine) && telemetry::displays(machine).iter().any(|d| d.connected == Tri::Yes && d.lit == Tri::No)
+}
+
 /// Waits until every connected output has held the wanted state for `stable`.
 pub fn verify(machine: &Machine, lit: bool, stable: Duration, timeout: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;

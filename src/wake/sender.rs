@@ -72,15 +72,14 @@ pub fn plan(wake: &WakeConfig, addresses: &[LocalAddress], router: Option<MacAdd
         Error::unsupported("no wake target is configured").hint("run `deckctl wake setup` while the Deck is awake")
     })?;
     let home = wake.network.and_then(|network| addresses.iter().find(|a| network == a.network));
+    let mut unconfirmed = None;
     if let Some(home) = home {
         match (wake.router_mac, router) {
             (Some(expected), Some(actual)) if expected != actual => {}
-            (Some(_), None) => {
-                return Err(Error::unsupported(
-                    "cannot confirm that this is your home network, the router did not answer",
-                ));
-            }
-            _ => {
+            // Many networks share a subnet, so an unknown router is not proof of being at home.
+            (Some(_), None) => unconfirmed = Some("the router did not answer"),
+            (None, _) => unconfirmed = Some("your home router is not on record, run `deckctl wake setup` at home"),
+            (Some(_), Some(_)) => {
                 return Ok((
                     mac,
                     Route::Local {
@@ -94,6 +93,9 @@ pub fn plan(wake: &WakeConfig, addresses: &[LocalAddress], router: Option<MacAdd
     }
     if !wake.relay_ssh.is_empty() {
         return Ok((mac, Route::Relay { ssh: wake.relay_ssh.clone() }));
+    }
+    if let Some(reason) = unconfirmed {
+        return Err(Error::unsupported(format!("cannot confirm that this is your home network: {reason}")));
     }
     Err(Error::unsupported("this Mac is not on the Deck's home network and no wake relay is configured")
         .hint("wake it at home, or keep it awake on AC with `deckctl headless` before you leave"))
@@ -166,6 +168,17 @@ mod tests {
         for addresses in [on("192.168.0.0/16", [192, 168, 50, 5]), on("10.0.0.0/24", [10, 0, 0, 2]), vec![]] {
             assert_eq!(plan(&config(""), &addresses, router).unwrap_err().kind, Kind::Unsupported);
         }
+    }
+
+    #[test]
+    fn an_unknown_router_never_counts_as_home() {
+        let home = on("192.168.50.0/24", [192, 168, 50, 5]);
+        let mut unknown = config("");
+        unknown.router_mac = None;
+        let stranger = Some("02:00:00:00:00:aa".parse().unwrap());
+        assert_eq!(plan(&unknown, &home, stranger).unwrap_err().kind, Kind::Unsupported);
+        unknown.relay_ssh = "nas".into();
+        assert_eq!(plan(&unknown, &home, stranger).unwrap().1, Route::Relay { ssh: "nas".into() });
     }
 
     #[test]

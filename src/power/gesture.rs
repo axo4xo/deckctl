@@ -70,6 +70,13 @@ impl Chord {
         }
     }
 
+    /// Takes a key that may have waited in a queue. A hold that ended meanwhile still counts.
+    pub fn observe(&mut self, key: Key, at: Instant) -> bool {
+        let completed = self.completed(at);
+        self.feed(key, at);
+        completed
+    }
+
     /// True once per hold.
     pub fn completed(&mut self, now: Instant) -> bool {
         let held = self.both_since.is_some_and(|since| now.duration_since(since) >= HOLD);
@@ -92,14 +99,15 @@ pub fn device(machine: &Machine) -> Option<PathBuf> {
     })
 }
 
-/// Forwards key events until the device or the receiver goes away.
-pub fn listen(path: PathBuf, sender: Sender<Key>) -> std::io::Result<()> {
+/// Forwards key events until the device or the receiver goes away. The time is taken here, so a
+/// receiver that is busy for a moment still sees how long the buttons were held.
+pub fn listen(path: PathBuf, sender: &Sender<(Key, Instant)>) -> std::io::Result<()> {
     let mut file = File::open(path)?;
     let mut event = [0; EVENT_SIZE];
     loop {
         file.read_exact(&mut event)?;
         if let Some(key) = parse(&event)
-            && sender.send(key).is_err()
+            && sender.send((key, Instant::now())).is_err()
         {
             return Ok(());
         }
@@ -128,6 +136,17 @@ mod tests {
         chord.feed(UP, at(9200));
         assert!(!chord.completed(at(9300)));
         assert!(chord.completed(at(10_700)));
+    }
+
+    #[test]
+    fn a_hold_that_waited_in_the_queue_still_counts() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut chord = Chord::default();
+        assert!(!chord.observe(UP, at(0)));
+        assert!(!chord.observe(DOWN, at(10)));
+        assert!(chord.observe(Key { pressed: false, ..UP }, at(2000)), "released before anyone looked");
+        assert!(!chord.completed(at(9000)));
     }
 
     #[test]

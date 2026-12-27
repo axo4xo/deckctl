@@ -91,8 +91,7 @@ fn the_timer_repeats_a_restore_that_failed() {
     let generation = state::load(&machine).generation;
     deck.display_broken.store(true, Ordering::Relaxed);
     assert!(act(&machine, Action::Play).is_err());
-    let timer = format!("deckctl-restore-{generation}.timer");
-    assert!(deck.pid(&timer).is_some(), "the safety net must survive a failed restore");
+    assert!(deck.has_restore_timer(), "the safety net must survive a failed restore");
     deck.display_broken.store(false, Ordering::Relaxed);
     assert!(screen::timed_restore(&machine, generation).unwrap());
     assert!(deck.panel_is_on());

@@ -24,7 +24,7 @@ The printed commands are for the administrator of the gateway. The script there 
 - one sudo rule for that command, no other rights
 - `/etc/deckctl/gateway.toml`, the list of routes the Deck may open
 - one socket and one service per route (TCP, IPv4 only), closed after a reboot
-- a timer that closes routes whose lease ended
+- a timer that closes routes whose lease ended or that you removed from the list
 
 It does not change `sshd_config`, the firewall or any other service, and it refuses a port that is
 already in use. Allow the port in the firewall yourself. UDP needs a unit of your own, listed in the

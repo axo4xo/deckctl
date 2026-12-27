@@ -5,12 +5,13 @@ Work through this list from the top. The first three need no Mac and no network.
 1. **Hold Volume Up and Volume Down together for two seconds.** Works while a session is active, in
    Gaming Mode and on the desktop. Servers and jobs keep running.
 2. **Wait.** Until `deckctl recover test` has proven the gesture once, every dark session ends by
-   itself after 20 minutes. During the switch itself the limit is 45 seconds.
+   itself after 20 minutes. During the switch itself the limit is 45 seconds. The Deck stays awake,
+   only the screen comes back.
 3. **Hold the power button for ten seconds** as the last resort. This is a hard power-off, the world
    loses what it had not saved yet.
 4. From the Mac: `deckctl play`, or `deckctl recover` if that fails. `recover` ignores config, saved
-   state and running jobs. It stops only deckctl's own display jobs and timers, switches the screen
-   on and raises a brightness that is almost zero.
+   state, a full disk and running jobs. It stops deckctl's own transitions (a running backup or
+   benchmark continues), switches the screen on and raises a brightness that is almost zero.
 5. If `deckctl` itself is broken: `deckctl ssh`, then on the Deck
 
    ```sh

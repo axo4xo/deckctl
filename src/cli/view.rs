@@ -518,5 +518,7 @@ pub fn save_backups(backups: &[SaveBackup]) -> String {
     if backups.is_empty() {
         return "no save backups yet\n".into();
     }
-    table(&backups.iter().map(|b| vec![b.id.clone(), megabytes(b.size_bytes), b.path.clone()]).collect::<Vec<_>>())
+    let rows: Vec<_> = backups.iter().map(|b| vec![b.id.clone(), megabytes(b.size_bytes), b.path.clone()]).collect();
+    let links = backups.iter().flat_map(|b| &b.skipped_links);
+    links.fold(table(&rows), |out, link| out + &format!("  not included, it is a link: {link}\n"))
 }

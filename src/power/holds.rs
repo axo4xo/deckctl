@@ -56,6 +56,18 @@ pub fn release(machine: &Machine, owner: &str) -> Result<()> {
     Ok(())
 }
 
+/// logind notices the end of a hold a moment after its unit has stopped.
+pub fn all_released(machine: &Machine) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !ours(machine).is_empty() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
 pub fn is_active(machine: &Machine, owner: &str) -> bool {
     machine.run(machine.user_systemctl(["is-active", "--quiet", &unit(owner)])).is_ok_and(|o| o.ok())
 }

@@ -23,6 +23,9 @@ pub struct FakeDeck {
     calls: Mutex<Vec<String>>,
     pids: AtomicU32,
     pub display_broken: AtomicBool,
+    /// Goes dark, but reports a timeout. Switching on does nothing.
+    pub display_stuck: AtomicBool,
+    pub timers_broken: AtomicBool,
     _temp: tempfile::TempDir,
 }
 
@@ -51,6 +54,8 @@ impl FakeDeck {
             calls: Mutex::default(),
             pids: AtomicU32::new(100),
             display_broken: AtomicBool::new(false),
+            display_stuck: AtomicBool::new(false),
+            timers_broken: AtomicBool::new(false),
             _temp: temp,
         };
         deck.set_panel(true);
@@ -89,6 +94,17 @@ impl FakeDeck {
 
     pub fn pid(&self, unit: &str) -> Option<u32> {
         self.units.lock().unwrap().get(unit).map(|u| u.pid)
+    }
+
+    pub fn has_restore_timer(&self) -> bool {
+        self.units.lock().unwrap().keys().any(|name| name.starts_with("deckctl-restore-"))
+    }
+
+    /// Every unit is gone and the panel is on, but files stay.
+    pub fn reboot(&self) {
+        self.units.lock().unwrap().clear();
+        self.write("proc/sys/kernel/random/boot_id", "another-boot\n");
+        self.set_panel(true);
     }
 
     pub fn holds(&self) -> usize {
@@ -162,12 +178,22 @@ impl Runner for FakeDeck {
                 if self.display_broken.load(Ordering::Relaxed) {
                     return Err(Error::command("gamescopectl failed: no compositor"));
                 }
-                if cmd.args[0] == "drm_sleep_internal_screen" {
+                let internal = cmd.args[0] == "drm_sleep_internal_screen";
+                if self.display_stuck.load(Ordering::Relaxed) {
+                    if internal && cmd.args[1] == "1" {
+                        self.set_panel(false);
+                    }
+                    return if internal { Err(Error::timeout("gamescopectl did not finish")) } else { Ok(ok("")) };
+                }
+                if internal {
                     self.set_panel(cmd.args[1] == "0");
                 }
                 ok("")
             }
             "systemctl" => self.systemctl(&cmd.args),
+            "systemd-run" if self.timers_broken.load(Ordering::Relaxed) && cmd.line().contains("--on-active") => {
+                return Err(Error::command("systemd-run failed: no space left"));
+            }
             "systemd-run" => self.systemd_run(&cmd.args),
             "busctl" => self.inhibitors(),
             "df" => ok("Mounted on Type 1B-blocks Avail\n/home ext4 494384795648 210453397504\n"),

@@ -95,7 +95,7 @@ fn check_space(machine: &Machine, source: &Path, target: &Path) -> Result<()> {
     }
 }
 
-/// Relative paths of SQLite databases that belong to the server.
+/// Relative paths of SQLite databases at any depth. Plugins like to nest them.
 fn databases(source: &Path) -> Vec<PathBuf> {
     let is_database = |path: &PathBuf| {
         path.extension().is_some_and(|e| e == "db" || e == "sqlite")
@@ -104,14 +104,21 @@ fn databases(source: &Path) -> Vec<PathBuf> {
                 std::io::Read::read_exact(&mut f, &mut header).is_ok() && &header == b"SQLite format 3"
             })
     };
-    let first = list(source);
-    let second = first.iter().filter(|p| p.is_dir()).flat_map(|p| list(p)).collect::<Vec<_>>();
-    first
-        .into_iter()
-        .chain(second)
-        .filter(is_database)
-        .filter_map(|p| p.strip_prefix(source).ok().map(Path::to_path_buf))
-        .collect()
+    let skipped = |path: &Path| {
+        path.strip_prefix(source).is_ok_and(|p| EXCLUDE.iter().any(|e| e.strip_prefix("./") == p.to_str()))
+    };
+    let mut found = Vec::new();
+    let mut folders = vec![source.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for path in list(&folder).into_iter().filter(|p| !p.is_symlink() && !skipped(p)) {
+            if path.is_dir() {
+                folders.push(path);
+            } else if is_database(&path) {
+                found.extend(path.strip_prefix(source).map(Path::to_path_buf));
+            }
+        }
+    }
+    found
 }
 
 fn snapshot_databases(machine: &Machine, source: &Path, staging: &Path) -> Result<Vec<PathBuf>> {
@@ -216,4 +223,27 @@ pub fn restore(service: &Service, id: Option<&str>) -> Result<Restored> {
         directory: directory.display().to_string(),
         databases_checked: checked,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_databases_are_found_and_downloads_are_not_searched() {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, content) in [
+            ("a.db", "SQLite format 3\0"),
+            ("plugins/AuthMe/data/authme.db", "SQLite format 3\0"),
+            ("plugins/notes.db", "plain text, not a database"),
+            ("libraries/x/cache.db", "SQLite format 3\0"),
+        ] {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        let mut found = databases(dir.path());
+        found.sort();
+        assert_eq!(found, [Path::new("a.db"), Path::new("plugins/AuthMe/data/authme.db")]);
+    }
 }

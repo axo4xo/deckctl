@@ -10,6 +10,23 @@ use crate::telemetry::{self, SessionKind};
 const STABLE: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_secs(8);
 
+/// Arms the way back first and claims the dark generation second. If the timer cannot be armed,
+/// nothing has changed yet, and an earlier dark session keeps its own timer.
+pub fn claim_with_timer(machine: &Machine, after: Duration) -> Result<u64> {
+    let expected = state::load(machine).generation + 1;
+    arm_restore(machine, expected, after)?;
+    let generation = claim_dark(machine)?;
+    if generation != expected {
+        // Somebody pressed the buttons in between. Their request came first, this one is newer.
+        disarm_restore(machine, expected);
+        if let Err(error) = arm_restore(machine, generation, after) {
+            light(machine)?;
+            return Err(error);
+        }
+    }
+    Ok(generation)
+}
+
 /// Claims a new generation for a dark transition and remembers the original brightness once.
 pub fn claim_dark(machine: &Machine) -> Result<u64> {
     let brightness = display::brightness(machine).map(|(now, _)| now);
@@ -38,16 +55,21 @@ pub fn darken(machine: &Machine, session: SessionKind, generation: u64) -> Resul
 }
 
 /// Always wins: bumps the generation first, so older jobs cannot darken the screen again.
-/// The old timer is only cancelled once the screen is really on.
+/// The old timer is only cancelled once the screen is really on. A full or read-only disk must not
+/// keep the screen dark, so problems with the saved state are only logged.
 pub fn light(machine: &Machine) -> Result<Session> {
-    let previous = state::update(machine, |s| {
+    let recorded = state::update(machine, |s| {
         let previous = s.clone();
         s.generation += 1;
         s.dark = false;
         s.original_brightness = None;
         previous
-    })?;
-    let _lock = state::lock(machine, "display")?;
+    });
+    let previous = recorded.unwrap_or_else(|error| {
+        eprintln!("switching the screen on without saving the state: {error}");
+        state::load(machine)
+    });
+    let _lock = state::lock(machine, "display");
     let session = telemetry::gather(machine).session;
     display::set(machine, display::backend(session)?, true)?;
     display::verify(machine, true, Duration::from_millis(500), SETTLE)?;
@@ -60,14 +82,28 @@ pub fn light(machine: &Machine) -> Result<Session> {
     Ok(previous)
 }
 
-pub fn timer_unit(generation: u64) -> String {
-    format!("deckctl-restore-{generation}")
+/// The long timer has its own name, so it can be armed before the short one is cancelled.
+fn timer_units(generation: u64) -> [String; 2] {
+    ["", "-long"].map(|suffix| format!("deckctl-restore-{generation}{suffix}"))
 }
 
 /// A timer on the Deck itself, so a lost Mac or a crashed job cannot leave a dead screen.
 pub fn arm_restore(machine: &Machine, generation: u64, after: Duration) -> Result<()> {
+    let [unit, _] = timer_units(generation);
+    arm(machine, &unit, generation, after)
+}
+
+/// Replaces the short timer without a moment in which neither of them is armed.
+pub fn extend_restore(machine: &Machine, generation: u64, after: Duration) -> Result<()> {
+    let [short, long] = timer_units(generation);
+    arm(machine, &long, generation, after)?;
+    stop_timer(machine, &short);
+    Ok(())
+}
+
+fn arm(machine: &Machine, unit: &str, generation: u64, after: Duration) -> Result<()> {
     let exe = helper()?;
-    let unit = format!("--unit={}", timer_unit(generation));
+    let unit = format!("--unit={unit}");
     let delay = format!("--on-active={}s", after.as_secs());
     let number = generation.to_string();
     let args = [
@@ -86,8 +122,11 @@ pub fn arm_restore(machine: &Machine, generation: u64, after: Duration) -> Resul
 }
 
 pub fn disarm_restore(machine: &Machine, generation: u64) {
-    let timer = format!("{}.timer", timer_unit(generation));
-    let _ = machine.run(machine.user_systemctl(["stop", &timer]));
+    timer_units(generation).iter().for_each(|unit| stop_timer(machine, unit));
+}
+
+fn stop_timer(machine: &Machine, unit: &str) {
+    let _ = machine.run(machine.user_systemctl(["stop", &format!("{unit}.timer")]));
 }
 
 /// What the timer runs. A newer dark session is left alone. If the screen should already be on
