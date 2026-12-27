@@ -13,6 +13,7 @@ use crate::protocol::{Check, Outcome, Overview, ServerStats};
 use crate::services::State;
 use crate::services::backup::{Backup, Restored};
 use crate::steam::App;
+use crate::steam::saves::SaveBackup;
 use crate::telemetry::{Display, Metric, Process, SessionKind, Snapshot, Tri};
 use crate::wake::inspect::SetupResult;
 use crate::wake::{self, Report, Route, WakePath};
@@ -210,6 +211,13 @@ pub fn result(value: &Value) -> String {
                 let text = match value {
                     Value::String(text) => text.clone(),
                     Value::Array(items) => items.iter().map(plain).collect::<Vec<_>>().join(", "),
+                    Value::Object(inner) => {
+                        let known = inner.iter().filter(|(_, v)| !v.is_null());
+                        known
+                            .map(|(k, v)| format!("{}: {}", k.replace('_', " "), plain(v)))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
                     other => other.to_string(),
                 };
                 if !text.is_empty() {
@@ -229,7 +237,7 @@ fn plain(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_string)
 }
 
-fn ago(at: i64) -> String {
+pub fn ago(at: i64) -> String {
     format!("{} ago", duration(u64::try_from(crate::store::now() - at).unwrap_or(0)))
 }
 
@@ -429,7 +437,7 @@ fn tick_lines(report: &str) -> Vec<String> {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
-fn megabytes(bytes: u64) -> String {
+pub fn megabytes(bytes: u64) -> String {
     format!("{:.0} MB", bytes as f64 / 1e6)
 }
 
@@ -462,7 +470,11 @@ pub fn net(name: &str, gateway: Option<&str>, o: &Overview) -> String {
                 "tcp {:?} udp {:?}, {}",
                 s.tcp,
                 s.udp,
-                if s.public { "public through the gateway" } else { "not made public by deckctl" }
+                match (s.public, &s.public_address) {
+                    (true, _) => "public through deckctl's gateway".to_string(),
+                    (false, Some(address)) => format!("reachable at {address} through a route deckctl does not manage"),
+                    (false, None) => "private".to_string(),
+                }
             ),
         );
     }
@@ -526,4 +538,11 @@ pub fn downloads(games: &[App]) -> String {
             })
             .collect::<Vec<_>>(),
     )
+}
+
+pub fn save_backups(backups: &[SaveBackup]) -> String {
+    if backups.is_empty() {
+        return "no save backups yet\n".into();
+    }
+    table(&backups.iter().map(|b| vec![b.id.clone(), megabytes(b.size_bytes), b.path.clone()]).collect::<Vec<_>>())
 }

@@ -33,6 +33,9 @@ pub struct State {
     pub restarts: u32,
     pub memory: Metric,
     pub public: bool,
+    /// Address players use, whoever set up the route behind it.
+    #[serde(default)]
+    pub public_address: Option<String>,
     pub tcp: Vec<u16>,
     pub udp: Vec<u16>,
 }
@@ -67,6 +70,7 @@ impl<'a> Service<'a> {
             name: self.name.into(),
             adopted: self.config.unit.is_some(),
             public: self.config.public,
+            public_address: self.config.public_address.clone(),
             tcp: self.config.tcp.clone(),
             udp: self.config.udp.clone(),
             unit,
@@ -139,7 +143,8 @@ impl<'a> Service<'a> {
         }
     }
 
-    fn probe(&self) -> Result<String> {
+    /// One readiness check without waiting.
+    pub fn probe(&self) -> Result<String> {
         match self.config.kind {
             ServerKind::MinecraftJava => {
                 let ping = self.ping()?;
@@ -172,12 +177,6 @@ impl<'a> Service<'a> {
     }
 
     pub fn log_command(&self, follow: bool, lines: u32) -> Cmd {
-        let unit = self.unit();
-        let count = lines.to_string();
-        let mut args = vec!["--user", "--no-pager", "-o", "cat", "-n", &count, "-u", &unit];
-        if follow {
-            args.push("-f");
-        }
-        Cmd::new("journalctl", args)
+        crate::platform::journal(&self.unit(), follow, lines)
     }
 }

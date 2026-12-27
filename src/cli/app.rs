@@ -29,6 +29,12 @@ impl App {
         Ok(Self { global, config_path })
     }
 
+    /// The same options, aimed at the host that a project or profile names.
+    pub fn on(&self, host: &str) -> Self {
+        let global = Global { host: Some(host.to_string()), ..self.global.clone() };
+        Self { global, config_path: self.config_path.clone() }
+    }
+
     pub fn config(&self) -> Result<Config> {
         Config::load(&self.config_path)
     }

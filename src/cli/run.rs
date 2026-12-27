@@ -8,7 +8,7 @@ use serde_json::json;
 use super::app::{App, QUICK};
 use super::args::{Cli, Command, FanCommand, InternalCommand, Preset, RecoverCommand};
 use super::flow::{self, FOLLOW, act};
-use super::{output, remote, setup, view, wake};
+use super::{dev, output, remote, setup, view, wake};
 use crate::config::{Config, Editor};
 use crate::error::{Error, Result};
 use crate::modes::{Action, jobs, screen};
@@ -65,10 +65,29 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
         Command::T3 { command } => remote::t3(&app, command)?,
         Command::Games { all } => remote::games(&app, all)?,
         Command::Launch { appid } => remote::launch(&app, appid)?,
-        Command::Stop { appid } => remote::stop(&app, appid)?,
+        Command::Stop { target } => match target.parse() {
+            Ok(appid) => remote::stop(&app, appid)?,
+            Err(_) => dev::stop(&app, &target)?,
+        },
+        Command::Steam { command } => remote::steam(&app, command)?,
+        Command::Saves { command } => remote::saves(&app, command)?,
         Command::Downloads => remote::downloads(&app)?,
         Command::Screenshots { limit } => remote::screenshots(&app, limit)?,
         Command::Proton { command } => remote::proton(&app, command)?,
+
+        Command::Push { from, to } => dev::copy(&app, &from, &to, dev::Direction::Push)?,
+        Command::Pull { from, to } => dev::copy(&app, &from, &to, dev::Direction::Pull)?,
+        Command::Sync { profile, yes } => dev::sync(&app, &profile, yes)?,
+        Command::Deploy { project, rollback: true, .. } => dev::rollback(&app, &project)?,
+        Command::Deploy { project, watch: true, run, .. } => dev::watch(&app, &project, run)?,
+        Command::Deploy { project, rev, run, .. } => dev::deploy(&app, &project, rev.as_deref(), run)?,
+        Command::Releases { project } => dev::releases(&app, &project)?,
+        Command::Run { target, place } => dev::run(&app, &target, place)?,
+        Command::Benchmark { command: Some(command), .. } => dev::history(&app, command)?,
+        Command::Benchmark { project, duration, place, .. } => {
+            dev::benchmark(&app, &project.unwrap_or_default(), duration, place)?;
+        }
+        Command::Capture { directory } => dev::capture(&app, &directory)?,
 
         Command::Completions { shell } => {
             clap_complete::generate(shell, &mut Cli::command(), "deckctl", &mut std::io::stdout());

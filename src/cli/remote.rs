@@ -2,7 +2,9 @@
 use serde_json::{Value, json};
 
 use super::app::{App, QUICK};
-use super::args::{AgentsCommand, DisplayCommand, NetCommand, ProtonCommand, ServerCommand, T3Command};
+use super::args::{
+    AgentsCommand, DisplayCommand, NetCommand, ProtonCommand, SavesCommand, ServerCommand, SteamCommand, T3Command,
+};
 use super::flow::{self, FOLLOW};
 use super::view;
 use crate::agents::{Admission, AgentStatus, t3::T3Status};
@@ -13,7 +15,8 @@ use crate::power::sleep::SleepReport;
 use crate::protocol::{Check, Overview, Request, ServerStats};
 use crate::services::State;
 use crate::services::backup::{Backup, Restored};
-use crate::steam::{self, App as Game, Launch, Proton};
+use crate::steam::saves::{SaveBackup, SaveRestore};
+use crate::steam::{self, App as Game, Launch, Proton, Shortcut};
 
 pub fn sleep(app: &App) -> Result<()> {
     let report: SleepReport = app.call(Request::Sleep, QUICK)?;
@@ -101,15 +104,16 @@ pub fn net(app: &App, command: NetCommand) -> Result<()> {
                 json!({ "gateway": host.gateway, "services": overview.services, "network": overview.snapshot.network });
             app.show(&value, |_| view::net(&name, host.gateway.as_deref(), &overview));
         }
-        NetCommand::Test { address } => {
+        NetCommand::Test { address, count } => {
             let address = address
                 .or_else(|| config.server.values().find_map(|s| s.public_address.clone()))
                 .ok_or_else(|| Error::usage("which address? No server has a public_address"))?;
-            let ping = gateway::external_check(&address)?;
-            app.show(&ping, |p| {
+            let test = gateway::path_test(&address, count)?;
+            app.show(&test, |t| {
                 format!(
-                    "{address} answers: {}, {} of {} players, {:.0} ms from here\n",
-                    p.version, p.players.online, p.players.max, p.latency_ms
+                    "{address} answers from here: {}, {} of {} players\n  \
+                     {:.0} ms median, {:.0} best, {:.0} worst, {} of {} requests lost\n",
+                    t.version, t.players.online, t.players.max, t.median_ms, t.best_ms, t.worst_ms, t.lost, t.sent
                 )
             });
         }
@@ -119,13 +123,9 @@ pub fn net(app: &App, command: NetCommand) -> Result<()> {
                 app.say(&format!("would open tcp {:?} udp {:?} for {server}", service.tcp, service.udp));
                 return Ok(());
             }
-            app.show(&gateway::expose(&config, &server, service)?, |r| {
-                format!("open until {:?}, unless the Deck renews it\n", r.leases.get(&server))
-            });
+            flow::act(app, Action::Expose { server }, FOLLOW)?;
         }
-        NetCommand::Hide { server } => {
-            app.show(&gateway::hide(&config, &server)?, |_| format!("{server} is no longer public\n"));
-        }
+        NetCommand::Hide { server } => flow::act(app, Action::Hide { server }, FOLLOW)?,
     }
     Ok(())
 }
@@ -199,6 +199,42 @@ pub fn stop(app: &App, appid: u64) -> Result<()> {
         return Ok(());
     }
     Err(Error::timeout(format!("app {appid} was asked to quit but still runs")))
+}
+
+pub fn steam(app: &App, command: SteamCommand) -> Result<()> {
+    match command {
+        SteamCommand::Shortcuts => {
+            app.show(&app.call::<Vec<Shortcut>>(Request::Shortcuts, QUICK)?, |s| {
+                s.iter().map(|s| format!("  {}  {}\n", s.game_id(), s.name)).collect()
+            });
+        }
+        SteamCommand::Add { project } => {
+            let new: bool = app.call(Request::SteamAdd { project: project.clone() }, 60)?;
+            app.show(&json!({ "added": new }), |_| {
+                format!("{project} is {} your Steam library\n", if new { "now in" } else { "already in" })
+            });
+        }
+    }
+    Ok(())
+}
+
+pub fn saves(app: &App, command: SavesCommand) -> Result<()> {
+    match command {
+        SavesCommand::Backup { appid } => {
+            let backup: SaveBackup = app.call(Request::SaveBackup { appid }, 1800)?;
+            app.show(&backup, |b| view::save_backups(std::slice::from_ref(b)));
+        }
+        SavesCommand::List { appid } => {
+            app.show(&app.call::<Vec<SaveBackup>>(Request::SaveBackups { appid }, QUICK)?, |v| view::save_backups(v));
+        }
+        SavesCommand::Restore { appid, id, accept_cloud_conflict } => {
+            let request = Request::SaveRestore { appid, id, accept_cloud: accept_cloud_conflict };
+            app.show(&app.call::<SaveRestore>(request, 3600)?, |r| {
+                format!("restored {}\nthe saves from before are in {}\n", r.restored.id, r.safety_copy.id)
+            });
+        }
+    }
+    Ok(())
 }
 
 pub fn screenshots(app: &App, limit: usize) -> Result<()> {

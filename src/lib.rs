@@ -1,8 +1,11 @@
 pub mod agents;
 pub mod cli;
 pub mod config;
+pub mod deploy;
 pub mod error;
+pub mod files;
 pub mod gateway;
+pub mod history;
 pub mod modes;
 pub mod ops;
 pub mod paths;

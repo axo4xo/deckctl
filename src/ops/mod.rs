@@ -12,11 +12,11 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::modes::{actions, jobs, screen, state};
 use crate::platform::Machine;
-use crate::power::sleep;
+use crate::power::{display, sleep};
 use crate::protocol::{Envelope, Event, Frame, Hello, Overview, PROTOCOL, Request, ServerStats};
 use crate::services::{Service, backup};
 use crate::transport::OnEvent;
-use crate::{agents, steam, telemetry, wake};
+use crate::{agents, deploy, steam, telemetry, wake};
 
 pub struct Context {
     pub machine: Machine,
@@ -85,6 +85,23 @@ pub fn handle(context: &Context, envelope: &Envelope, on_event: OnEvent) -> Resu
         Request::Quit { appid } => json(steam::stop(machine, *appid, Duration::from_secs(20))?),
         Request::Screenshots { limit } => json(steam::screenshots(machine, *limit)),
         Request::Proton { appid } => json(steam::proton(machine, *appid)?),
+        Request::Shortcuts => json(steam::shortcuts(machine)),
+        Request::SteamAdd { project } => json(deploy::run::add_to_steam(machine, project)?),
+        Request::SaveBackup { appid } => json(steam::saves::backup(machine, *appid)?),
+        Request::SaveBackups { appid } => json(steam::saves::list_all(machine, *appid)),
+        Request::SaveRestore { appid, id, accept_cloud } => {
+            json(steam::saves::restore(machine, *appid, id, *accept_cloud)?)
+        }
+        Request::Capture => json(display::capture(machine)?),
+        Request::ReleasePrepare { release } => json(deploy::release::prepare(machine, release)?),
+        Request::ReleaseActivate { release, keep } => json(deploy::release::activate(machine, release, *keep)?),
+        Request::ReleaseRollback { project } => json(deploy::release::rollback(machine, project)?),
+        Request::Releases { project } => json(deploy::release::list_all(machine, project)?),
+        Request::Run { project, place } => json(deploy::run::start(machine, project, *place)?),
+        Request::RunStop { project } => json(deploy::run::stop(machine, project)?),
+        Request::RunLogs { project, follow, lines } => {
+            logs::stream(deploy::run::log_command(project, *follow, *lines)?, on_event).and_then(json)
+        }
     }
 }
 
@@ -101,6 +118,15 @@ fn supports_dry_run(request: &Request) -> bool {
             | Request::AgentDeploy { .. }
             | Request::Launch { .. }
             | Request::Quit { .. }
+            | Request::SteamAdd { .. }
+            | Request::SaveBackup { .. }
+            | Request::SaveRestore { .. }
+            | Request::Capture
+            | Request::ReleasePrepare { .. }
+            | Request::ReleaseActivate { .. }
+            | Request::ReleaseRollback { .. }
+            | Request::Run { .. }
+            | Request::RunStop { .. }
     )
 }
 

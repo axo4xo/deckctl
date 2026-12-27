@@ -1,4 +1,6 @@
 //! Reads Steam's own files and starts games through Steam's URL handler. Never writes to them.
+pub mod saves;
+mod shortcuts;
 mod vdf;
 
 use std::path::PathBuf;
@@ -9,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::platform::{Cmd, Machine, field, list, name};
 use crate::telemetry;
+pub use shortcuts::{Shortcut, register, shortcut, shortcuts, write_desktop_file};
 use vdf::Value;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +96,11 @@ fn installed(machine: &Machine, appid: u64) -> Result<App> {
         .ok_or_else(|| Error::not_found(format!("app {appid} is not installed")).hint("see `deckctl games`"))
 }
 
+/// Hands a URL to the running Steam client. Never starts a second one.
+pub fn open(machine: &Machine, url: &str) -> Result<()> {
+    machine.check(Cmd::new("systemd-run", ["--user", "--quiet", "--collect", "steam", "-ifrunning", url])).map(drop)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Launch {
     pub appid: u64,
@@ -111,8 +119,7 @@ pub fn launch(machine: &Machine, appid: u64, wait: Duration) -> Result<Launch> {
             Err(Error::refused(format!("game {} is already running", game.appid)))
         };
     }
-    let url = format!("steam://rungameid/{appid}");
-    machine.check(Cmd::new("systemd-run", ["--user", "--quiet", "--collect", "steam", "-ifrunning", &url]))?;
+    open(machine, &format!("steam://rungameid/{appid}"))?;
     let deadline = Instant::now() + wait;
     let running = loop {
         if telemetry::running_game(machine).is_some_and(|g| g.appid == appid) {

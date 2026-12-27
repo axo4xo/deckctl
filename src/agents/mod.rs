@@ -56,11 +56,7 @@ pub fn log_command(unit: &str, follow: bool) -> Result<Cmd> {
     if !valid {
         return Err(Error::usage(format!("\"{unit}\" is not a deckctl agent job")));
     }
-    let mut args = vec!["--user", "--no-pager", "-o", "cat", "-n", "200", "-u", unit];
-    if follow {
-        args.push("-f");
-    }
-    Ok(Cmd::new("journalctl", args))
+    Ok(crate::platform::journal(unit, follow, 200))
 }
 
 /// Pure policy, so every combination can be tested.

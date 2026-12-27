@@ -86,10 +86,18 @@ pub fn finish(app: &App, job: &Job) -> Result<()> {
         (Status::Failed, Some(error)) => Err(error.clone()),
         (Status::Interrupted, _) => Err(Error::command(format!("job {} ended without a result", job.id))),
         _ => {
-            app.show(job, |job| view::result(job.result.as_ref().unwrap_or(&Value::Null)));
+            app.show(job, |job| match &job.action {
+                Action::Benchmark { .. } => super::dev_view::benchmark_result(job.result.as_ref()),
+                _ => view::result(job.result.as_ref().unwrap_or(&Value::Null)),
+            });
+            super::dev::remember(job);
             Ok(())
         }
     }
+}
+
+fn is_job_id(text: &str) -> bool {
+    text.len() == 12 && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 pub fn jobs(app: &App, id: Option<String>) -> Result<()> {
@@ -102,6 +110,8 @@ pub fn jobs(app: &App, id: Option<String>) -> Result<()> {
 
 pub fn logs(app: &App, id: Option<String>, wait: bool) -> Result<()> {
     let id = match id {
+        // Anything that is not a job ID names a project.
+        Some(name) if !is_job_id(&name) => return super::dev::logs(app, &name, wait),
         Some(id) => id,
         None => {
             let jobs: Vec<Job> = app.call(Request::Jobs, QUICK)?;
@@ -116,5 +126,6 @@ pub fn logs(app: &App, id: Option<String>, wait: bool) -> Result<()> {
     }
     let job = follow(app, &id)?;
     app.show(&job, view::job);
+    super::dev::remember(&job);
     Ok(())
 }

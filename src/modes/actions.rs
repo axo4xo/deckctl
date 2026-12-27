@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::screen;
 use super::state::{self, Intent, ResourceKind};
 use crate::config::{Config, ServerKind};
+use crate::deploy::run::Place;
 use crate::error::{Error, Kind, Result};
 use crate::platform::{Cmd, Machine};
 use crate::power::{display, gesture, guard, holds};
@@ -37,6 +38,9 @@ pub enum Action {
     ServerRestart { server: String, countdown: u64 },
     Backup { server: String },
     RecoveryTest,
+    Expose { server: String },
+    Hide { server: String },
+    Benchmark { project: String, seconds: u64, place: Option<Place> },
 }
 
 impl Action {
@@ -55,6 +59,17 @@ impl Action {
             Action::ServerRestart { .. } => "server restart",
             Action::Backup { .. } => "server backup",
             Action::RecoveryTest => "recover test",
+            Action::Expose { .. } => "net expose",
+            Action::Hide { .. } => "net hide",
+            Action::Benchmark { .. } => "benchmark",
+        }
+    }
+
+    /// Transitions exclude each other. A long benchmark must not delay `play`.
+    pub fn lock(&self) -> &'static str {
+        match self {
+            Action::Benchmark { .. } => "benchmark",
+            _ => "transition",
         }
     }
 }
@@ -88,6 +103,9 @@ pub fn perform(machine: &Machine, config: &Config, action: &Action, report: OnEv
             Ok(serde_json::to_value(services::backup::create(&service)?)?)
         }
         Action::RecoveryTest => run.recovery_test(),
+        Action::Expose { server } => run.expose(server),
+        Action::Hide { server } => run.hide(server),
+        Action::Benchmark { project, seconds, place } => run.benchmark(project, *seconds, *place),
     }
 }
 
@@ -208,12 +226,10 @@ impl Run<'_> {
             }
         };
         if config.public {
-            crate::gateway::expose(self.config, name, &config)?;
-            state::update(self.machine, |s| s.track(ResourceKind::Route, name, false))?;
-        } else {
-            self.info(format!("{name} is private in deckctl's config, no public route was requested"));
+            self.open_route(name)?;
         }
-        // From here on the world is healthy. A display problem must not take it down.
+        // From here on the world is healthy. A network or display problem must not take it down.
+        let public = config.public_address.as_deref().map(|address| self.check_public(name, address));
         let screen = match self.headless(Intent::Host) {
             Ok(screen) => screen,
             Err(error) => {
@@ -222,7 +238,55 @@ impl Run<'_> {
             }
         };
         let pid = self.service(name)?.state().pid;
-        Ok(json!({ "server": name, "reused": reused, "pid": pid, "public": config.public, "screen": screen }))
+        Ok(json!({ "server": name, "reused": reused, "pid": pid, "public": public, "screen": screen }))
+    }
+
+    fn open_route(&mut self, name: &str) -> Result<()> {
+        // Tracked first, so `down` also closes a route whose answer got lost.
+        state::update(self.machine, |s| s.track(ResourceKind::Route, name, false))?;
+        crate::gateway::renew(self.config, name)?;
+        self.info(format!("the gateway forwards to {name} while this Deck keeps renewing it"));
+        Ok(())
+    }
+
+    fn check_public(&mut self, name: &str, address: &str) -> Value {
+        match crate::gateway::path_test(address, 3) {
+            Ok(test) => {
+                self.info(format!("{address} answers from outside, {:.0} ms", test.median_ms));
+                json!(test)
+            }
+            Err(error) => {
+                self.warn(format!("{name} runs, but {address} does not answer: {}", error.message));
+                json!({ "address": address, "problem": error.message })
+            }
+        }
+    }
+
+    fn expose(&mut self, name: &str) -> Result<Value> {
+        let config = self.config.server(name)?;
+        if !config.public {
+            return Err(Error::refused(format!("{name} is private"))
+                .hint(format!("set public = true in [server.{name}], then run `deckctl bootstrap`")));
+        }
+        self.service(name)?.probe()?;
+        guard::start(self.machine)?;
+        self.open_route(name)?;
+        Ok(json!({ "server": name, "public": true }))
+    }
+
+    fn hide(&mut self, name: &str) -> Result<Value> {
+        // Forgotten first, so the guard cannot renew it in between.
+        state::update(self.machine, |s| s.forget(ResourceKind::Route, name))?;
+        crate::gateway::release(self.config, name)?;
+        Ok(json!({ "server": name, "public": false }))
+    }
+
+    fn benchmark(&mut self, project: &str, seconds: u64, place: Option<Place>) -> Result<Value> {
+        const HOLD: &str = "benchmark";
+        holds::acquire(self.machine, HOLD, &format!("measuring {project}"))?;
+        let result = crate::deploy::bench::run(self.machine, project, seconds, place, self.report);
+        holds::release(self.machine, HOLD)?;
+        Ok(serde_json::to_value(result?)?)
     }
 
     fn work(&mut self) -> Result<Value> {
@@ -317,8 +381,10 @@ impl Run<'_> {
         for resource in &session.resources {
             match resource.kind {
                 ResourceKind::Route => {
-                    crate::gateway::hide(self.config, &resource.name)?;
-                    state::update(self.machine, |s| s.forget(ResourceKind::Route, &resource.name))?;
+                    // An unreachable gateway closes the route itself when the lease ends.
+                    if let Err(error) = self.hide(&resource.name) {
+                        self.warn(format!("the route closes when its lease ends: {}", error.message));
+                    }
                 }
                 ResourceKind::Agents => crate::agents::set_admission(self.machine, crate::agents::Admission::Draining)?,
                 ResourceKind::Service | ResourceKind::Hold => {}
@@ -349,6 +415,9 @@ impl Run<'_> {
             && let Err(error) = screen::light(self.machine)
         {
             self.warn(format!("could not switch the screen on: {}", error.message));
+        }
+        if !state::load(self.machine).dark {
+            self.machine.run(self.machine.user_systemctl(["stop", "deckctl-restore-*"]))?;
         }
         guard::stop(self.machine)?;
         let holds = holds::blocking_sleep(self.machine);

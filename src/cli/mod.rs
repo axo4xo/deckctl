@@ -1,6 +1,8 @@
 //! Command definitions and dispatch. Handlers only parse, call and render.
 mod app;
 mod args;
+mod dev;
+mod dev_view;
 mod flow;
 mod output;
 mod remote;

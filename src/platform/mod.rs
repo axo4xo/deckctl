@@ -77,6 +77,16 @@ impl Machine {
     }
 }
 
+/// The log of one user unit without journald's own prefixes.
+pub fn journal(unit: &str, follow: bool, lines: u32) -> Cmd {
+    let lines = lines.to_string();
+    let mut args = vec!["--user", "--no-pager", "-o", "cat", "-n", &lines, "-u", unit];
+    if follow {
+        args.push("-f");
+    }
+    Cmd::new("journalctl", args)
+}
+
 pub fn read_trimmed(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|text| text.trim().to_string())
 }

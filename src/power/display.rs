@@ -33,19 +33,56 @@ pub fn set(machine: &Machine, backend: Backend, lit: bool) -> Result<()> {
     }
 }
 
-fn gamescope(machine: &Machine, lit: bool) -> Result<()> {
+fn gamescopectl(machine: &Machine, args: [&str; 2]) -> Result<()> {
     let runtime = machine.runtime_dir();
     let environment = machine.read(&format!("{runtime}/gamescope-environment")).unwrap_or_default();
     let socket =
         properties(&environment).get("GAMESCOPE_WAYLAND_DISPLAY").copied().unwrap_or("gamescope-0").to_string();
+    let cmd = Cmd::new("gamescopectl", args).env("XDG_RUNTIME_DIR", runtime).env("GAMESCOPE_WAYLAND_DISPLAY", socket);
+    machine.check(cmd).map(drop)
+}
+
+fn gamescope(machine: &Machine, lit: bool) -> Result<()> {
     let sleep = if lit { "0" } else { "1" };
-    for output in ["drm_sleep_external_screen", "drm_sleep_internal_screen"] {
-        let cmd = Cmd::new("gamescopectl", [output, sleep])
-            .env("XDG_RUNTIME_DIR", runtime.clone())
-            .env("GAMESCOPE_WAYLAND_DISPLAY", socket.clone());
-        machine.check(cmd)?;
+    ["drm_sleep_external_screen", "drm_sleep_internal_screen"]
+        .into_iter()
+        .try_for_each(|output| gamescopectl(machine, [output, sleep]))
+}
+
+const KEEP_CAPTURES: usize = 20;
+
+/// Saves what the compositor shows and returns the path on this machine.
+pub fn capture(machine: &Machine) -> Result<String> {
+    let directory = machine.state.join("captures");
+    std::fs::create_dir_all(&directory).map_err(|e| Error::io(directory.display(), e))?;
+    let path = directory.join(format!("{}.png", jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ")));
+    let text = path.to_string_lossy().into_owned();
+    match backend(telemetry::gather(machine).session)? {
+        Backend::Gamescope => gamescopectl(machine, ["screenshot", &text])?,
+        Backend::Plasma => {
+            let args = ["--user", "--quiet", "--collect", "--wait", "spectacle", "-b", "-n", "-f", "-o", &text];
+            machine.check(Cmd::new("systemd-run", args).timeout(20))?;
+        }
     }
-    Ok(())
+    // The compositor writes in the background, so wait until the size settles.
+    let size = || path.metadata().map(|m| m.len()).unwrap_or(0);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut last = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(150));
+        let now = size();
+        if now > 0 && now == last {
+            break;
+        }
+        last = now;
+        if Instant::now() >= deadline {
+            return Err(Error::timeout("the compositor did not write a screenshot"));
+        }
+    }
+    for old in crate::platform::list(&directory).into_iter().rev().skip(KEEP_CAPTURES) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(text)
 }
 
 fn plasma(machine: &Machine, lit: bool) -> Result<()> {

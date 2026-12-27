@@ -35,6 +35,10 @@ impl Ssh {
     pub fn fresh(target: &str) -> Result<Self> {
         check_ssh_target("ssh target", target)?;
         let mut ssh = Self { target: target.to_string(), options: Vec::new() };
+        // macOS waits 5 s for an IPv6 answer that mDNS names rarely have.
+        if target.ends_with(".local") {
+            ssh.option("AddressFamily=inet");
+        }
         for option in [
             "BatchMode=yes",
             "StrictHostKeyChecking=yes",

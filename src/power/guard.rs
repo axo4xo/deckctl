@@ -7,9 +7,11 @@ use super::{gesture, holds};
 use crate::agents::{self, Admission};
 use crate::config::Config;
 use crate::error::{Error, Result};
+use crate::gateway;
 use crate::modes::state::{self, Intent, ResourceKind};
 use crate::modes::{jobs, screen};
 use crate::platform::{Cmd, Machine};
+use crate::services::Service;
 use crate::store;
 use crate::telemetry::{self, Snapshot, Tri};
 
@@ -18,6 +20,8 @@ const MEDIA_HOLD: &str = "media";
 const POWER_POLL: Duration = Duration::from_secs(5);
 /// Swapping a cable must not end a session.
 const SWAP_GRACE: Duration = Duration::from_secs(60);
+/// Well below the shortest lease a gateway may use by default (120 s).
+const ROUTE_RENEWAL: Duration = Duration::from_secs(35);
 const CRITICAL_PERCENT: f64 = 12.0;
 
 pub fn start(machine: &Machine) -> Result<()> {
@@ -107,6 +111,14 @@ pub fn run(machine: &Machine) -> Result<()> {
             std::mem::forget(sender);
         }
     }
+    // On its own thread: a slow gateway must not delay the buttons.
+    std::thread::spawn({
+        let machine = machine.clone();
+        move || loop {
+            renew_routes(&machine);
+            std::thread::sleep(ROUTE_RENEWAL);
+        }
+    });
     let mut chord = gesture::Chord::default();
     let mut policy = PowerPolicy::default();
     let mut next_poll = Instant::now();
@@ -127,6 +139,21 @@ pub fn run(machine: &Machine) -> Result<()> {
             if let Err(error) = on_power(machine, step, &snapshot).and_then(|()| on_media(machine)) {
                 eprintln!("guard: {error}");
             }
+        }
+    }
+}
+
+/// Extends the public route of every healthy server. An unhealthy one loses it when the lease ends.
+fn renew_routes(machine: &Machine) {
+    let session = state::load(machine);
+    let config = Config::load_default().unwrap_or_default();
+    for route in session.resources.iter().filter(|r| r.kind == ResourceKind::Route) {
+        let renewed = config
+            .server(&route.name)
+            .and_then(|server| Service::new(machine, &route.name, server).probe())
+            .and_then(|_| gateway::renew(&config, &route.name));
+        if let Err(error) = renewed {
+            eprintln!("route {} not renewed: {error}", route.name);
         }
     }
 }

@@ -191,20 +191,20 @@ pub fn execute(machine: &Machine, id: &str, config: &crate::config::Config) -> R
 
 /// One transition at a time. Recovery and display-on never wait for this lock.
 fn exclusive(machine: &Machine, action: &Action, report: OnEvent) -> Result<fs::File> {
-    let file = state::lock_file(machine, "transition")?;
+    let file = state::lock_file(machine, action.lock())?;
     let deadline = Instant::now() + LOCK_WAIT;
     let mut told = false;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
             Err(fs::TryLockError::WouldBlock) => {}
-            Err(fs::TryLockError::Error(e)) => return Err(Error::io("transition lock", e)),
+            Err(fs::TryLockError::Error(e)) => return Err(Error::io("job lock", e)),
         }
         if Instant::now() >= deadline {
             return Err(Error::timeout(format!("another transition blocked \"{}\"", action.label())));
         }
         if !std::mem::replace(&mut told, true) {
-            report(Event::new(Level::Info, "waiting for the current transition to finish"));
+            report(Event::new(Level::Info, "waiting for the current operation to finish"));
         }
         std::thread::sleep(Duration::from_millis(200));
     }

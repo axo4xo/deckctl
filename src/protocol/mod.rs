@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agents::Admission;
+use crate::deploy::Release;
+use crate::deploy::run::Place;
 use crate::error::{Error, Result};
 use crate::modes::Action;
 use crate::modes::jobs::Job;
@@ -80,12 +82,29 @@ pub enum Request {
     Quit { appid: u64 },
     Screenshots { limit: usize },
     Proton { appid: u64 },
+    Shortcuts,
+    SteamAdd { project: String },
+    SaveBackup { appid: u64 },
+    SaveBackups { appid: u64 },
+    SaveRestore { appid: u64, id: String, accept_cloud: bool },
+    Capture,
+
+    ReleasePrepare { release: Release },
+    ReleaseActivate { release: Release, keep: usize },
+    ReleaseRollback { project: String },
+    Releases { project: String },
+    Run { project: String, place: Option<Place> },
+    RunStop { project: String },
+    RunLogs { project: String, follow: bool, lines: u32 },
 }
 
 impl Request {
     /// Runs until the client goes away, so the helper must notice when it does.
     pub fn is_stream(&self) -> bool {
-        matches!(self, Request::Follow { .. } | Request::ServerLogs { .. } | Request::AgentLogs { .. })
+        matches!(
+            self,
+            Request::Follow { .. } | Request::ServerLogs { .. } | Request::AgentLogs { .. } | Request::RunLogs { .. }
+        )
     }
 }
 

@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
+use crate::deploy::run::Place;
+
 #[derive(Debug, Parser)]
 #[command(name = "deckctl", version, about = "Manage your Steam Deck as a handheld, server and agent host")]
 #[command(propagate_version = true, arg_required_else_help = true)]
@@ -137,8 +139,9 @@ pub enum Command {
     },
     /// Recent operations, or one of them
     Jobs { id: Option<String> },
-    /// Log of a job, the newest one by default
+    /// Log of a job or a running project, the newest job by default
     Logs {
+        /// Job ID or project name
         id: Option<String>,
         /// Reattach and follow until the job ends
         #[arg(long, short)]
@@ -177,10 +180,23 @@ pub enum Command {
     },
     /// Start a game through Steam and check that it runs
     Launch { appid: u64 },
-    /// Ask a running game to quit
-    Stop { appid: u64 },
+    /// Stop a deployed project, or ask a game to quit
+    Stop {
+        /// Project name or Steam app ID
+        target: String,
+    },
     /// Games that Steam is downloading or updating
     Downloads,
+    /// Steam entries for deckctl's own programs
+    Steam {
+        #[command(subcommand)]
+        command: SteamCommand,
+    },
+    /// Versioned copies of a game's saves
+    Saves {
+        #[command(subcommand)]
+        command: SavesCommand,
+    },
     /// Newest Steam screenshots
     Screenshots {
         #[arg(long, default_value_t = 20)]
@@ -190,6 +206,61 @@ pub enum Command {
     Proton {
         #[command(subcommand)]
         command: ProtonCommand,
+    },
+    /// Copy a file or folder to the host: push ./build/ deck:~/Games/test-build/
+    Push { from: String, to: String },
+    /// Copy a file or folder from the host: pull deck:~/Captures/ ./captures/
+    Pull { from: String, to: String },
+    /// Run a named sync profile. Deletions need --yes
+    Sync {
+        profile: String,
+        /// Accept the deletions that the preview lists
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Build a project here and activate it on the Deck as a versioned release
+    Deploy {
+        project: String,
+        /// Build and deploy again whenever a source file changes
+        #[arg(long, conflicts_with_all = ["rev", "rollback"])]
+        watch: bool,
+        /// Build this Git revision in a temporary checkout
+        #[arg(long)]
+        rev: Option<String>,
+        /// Start it afterwards
+        #[arg(long)]
+        run: bool,
+        /// Activate the previous release again
+        #[arg(long, conflicts_with_all = ["rev", "run"])]
+        rollback: bool,
+    },
+    /// Releases of a project on the Deck
+    Releases { project: String },
+    /// Start a deployed project, or copy and start a local Linux program
+    Run {
+        /// Project name or path to a program
+        target: String,
+        /// Where it runs. Chosen from the active session by default
+        #[arg(long = "in", value_name = "PLACE")]
+        place: Option<Place>,
+    },
+    /// Measure real frame times of the active release
+    #[command(args_conflicts_with_subcommands = true)]
+    Benchmark {
+        #[command(subcommand)]
+        command: Option<BenchmarkCommand>,
+        #[arg(required = true)]
+        project: Option<String>,
+        /// Seconds to measure
+        #[arg(long, default_value_t = 60)]
+        duration: u64,
+        #[arg(long = "in", value_name = "PLACE")]
+        place: Option<Place>,
+    },
+    /// Take a picture of the screen and copy it here
+    Capture {
+        #[arg(default_value = "./captures")]
+        directory: PathBuf,
     },
     /// Print a shell completion script
     Completions { shell: clap_complete::Shell },
@@ -386,7 +457,11 @@ pub enum NetCommand {
     /// What is configured and what is open
     Status,
     /// Check an address the way a player reaches it
-    Test { address: Option<String> },
+    Test {
+        address: Option<String>,
+        #[arg(long, default_value_t = 5)]
+        count: u32,
+    },
     /// Open the public route of a server
     Expose { server: String },
     /// Close the public route of a server
@@ -424,6 +499,40 @@ pub enum AgentsCommand {
 pub enum T3Command {
     Status,
     Doctor,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BenchmarkCommand {
+    /// Compare the newest results of two Git revisions
+    Compare { project: String, before: String, after: String },
+    /// Recorded results
+    List { project: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SteamCommand {
+    /// Non-Steam entries in the library
+    Shortcuts,
+    /// Add a deployed project, so Gaming Mode can show it
+    Add { project: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SavesCommand {
+    Backup {
+        appid: u64,
+    },
+    List {
+        appid: u64,
+    },
+    /// Put an older copy back. The current saves are copied first
+    Restore {
+        appid: u64,
+        id: String,
+        /// The game uses Steam Cloud and may ask which version to keep
+        #[arg(long)]
+        accept_cloud_conflict: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

@@ -3,12 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::Service;
 use crate::error::{Error, Result};
 use crate::platform::{Cmd, Machine, list, name};
-use crate::telemetry::{self, hex};
+use crate::{store, telemetry};
 
 const KEEP: usize = 10;
 /// Files that can be downloaded again or only matter while running.
@@ -74,7 +73,7 @@ pub fn create(service: &Service) -> Result<Backup> {
         let _ = fs::remove_file(&partial);
         return Err(error);
     }
-    let sha256 = digest(&partial)?;
+    let sha256 = store::sha256_file(&partial)?;
     fs::write(archive.with_extension("zst.sha256"), format!("{sha256}  {id}.tar.zst\n"))
         .map_err(|e| Error::io("checksum", e))?;
     fs::rename(&partial, &archive).map_err(|e| Error::io(archive.display(), e))?;
@@ -154,19 +153,6 @@ fn pack(machine: &Machine, source: &Path, staging: &Path, databases: &[PathBuf],
     Err(Error::command(format!("tar failed: {}", output.stderr.trim())))
 }
 
-fn digest(path: &Path) -> Result<String> {
-    let mut file = fs::File::open(path).map_err(|e| Error::io(path.display(), e))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0; 1 << 20];
-    loop {
-        let read = std::io::Read::read(&mut file, &mut buffer).map_err(|e| Error::io(path.display(), e))?;
-        if read == 0 {
-            return Ok(hex(&hasher.finalize()));
-        }
-        hasher.update(&buffer[..read]);
-    }
-}
-
 /// Newest first.
 pub fn list_all(machine: &Machine, server: &str) -> Vec<Backup> {
     let mut backups: Vec<Backup> = list(&root(machine, server))
@@ -201,7 +187,7 @@ pub fn restore(service: &Service, id: Option<&str>) -> Result<Restored> {
         .into_iter()
         .find(|b| id.is_none_or(|id| b.id == id))
         .ok_or_else(|| Error::not_found("no such backup"))?;
-    if digest(Path::new(&backup.path))? != backup.sha256 {
+    if store::sha256_file(Path::new(&backup.path))? != backup.sha256 {
         return Err(Error::command(format!("backup {} is damaged, its checksum does not match", backup.id)));
     }
     let directory = root(machine, service.name).join("restored").join(&backup.id);
