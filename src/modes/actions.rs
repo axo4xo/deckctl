@@ -290,11 +290,7 @@ impl Run<'_> {
     }
 
     fn work(&mut self) -> Result<Value> {
-        let agents = crate::agents::status(self.machine, self.config)?;
-        if !agents.t3.ready {
-            return Err(Error::unsupported(format!("T3 is not ready on this Deck: {}", agents.t3.detail))
-                .hint("see `deckctl t3 doctor`"));
-        }
+        work_ready(self.machine, self.config)?;
         crate::agents::set_admission(self.machine, crate::agents::Admission::Enabled)?;
         state::update(self.machine, |s| s.track(ResourceKind::Agents, "agents", false))?;
         self.info("accepting new agent jobs");
@@ -480,6 +476,16 @@ impl Run<'_> {
         }
         Ok(json!({ "gesture_proven": proven, "timer_works": !proven }))
     }
+}
+
+/// Going dark for agents that cannot run would only look like success.
+pub fn work_ready(machine: &Machine, config: &Config) -> Result<()> {
+    let agents = crate::agents::status(machine, config)?;
+    if agents.t3.ready {
+        return Ok(());
+    }
+    Err(Error::unsupported(format!("T3 is not ready on this Deck: {}", agents.t3.detail))
+        .hint("see `deckctl t3 doctor`"))
 }
 
 /// Independent of config, network, saved state and running jobs.

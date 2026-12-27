@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod cli;
 pub mod config;
+pub mod control;
 pub mod deploy;
 pub mod error;
 pub mod files;

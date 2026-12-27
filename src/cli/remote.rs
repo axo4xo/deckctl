@@ -8,6 +8,7 @@ use super::args::{
 use super::flow::{self, FOLLOW};
 use super::view;
 use crate::agents::{Admission, AgentStatus, t3::T3Status};
+use crate::control::{Installed, NAME};
 use crate::error::{Error, Result};
 use crate::gateway;
 use crate::modes::Action;
@@ -142,7 +143,7 @@ pub fn agents(app: &App, command: AgentsCommand) -> Result<()> {
                 .map(drop);
         }
         AgentsCommand::Deploy { directory, command } => {
-            let key = flow::new_key()?;
+            let key = crate::modes::jobs::new_key()?;
             let unit: String = app.call(Request::AgentDeploy { key, directory, argv: command }, QUICK)?;
             app.show(&json!({ "unit": unit }), |_| format!("running as {unit}, see `deckctl agents logs {unit}`\n"));
             return Ok(());
@@ -203,6 +204,14 @@ pub fn stop(app: &App, appid: u64) -> Result<()> {
 
 pub fn steam(app: &App, command: SteamCommand) -> Result<()> {
     match command {
+        SteamCommand::Setup => {
+            let installed: Installed = app.call(Request::ControlInstall, 60)?;
+            app.show(&installed, |i| match (&i.steam_problem, i.added_to_steam) {
+                (Some(problem), _) => format!("{NAME} is in the desktop menu, but not in Steam: {problem}\n"),
+                (None, true) => format!("{NAME} is now in Steam under Non-Steam and in the desktop menu\n"),
+                (None, false) => format!("{NAME} was already in Steam, its launcher is up to date\n"),
+            });
+        }
         SteamCommand::Shortcuts => {
             app.show(&app.call::<Vec<Shortcut>>(Request::Shortcuts, QUICK)?, |s| {
                 s.iter().map(|s| format!("  {}  {}\n", s.game_id(), s.name)).collect()

@@ -16,7 +16,7 @@ use crate::power::{display, sleep};
 use crate::protocol::{Envelope, Event, Frame, Hello, Overview, PROTOCOL, Request, ServerStats};
 use crate::services::{Service, backup};
 use crate::transport::OnEvent;
-use crate::{agents, deploy, steam, telemetry, wake};
+use crate::{agents, control, deploy, steam, telemetry, wake};
 
 pub struct Context {
     pub machine: Machine,
@@ -85,6 +85,7 @@ pub fn handle(context: &Context, envelope: &Envelope, on_event: OnEvent) -> Resu
         Request::Quit { appid } => json(steam::stop(machine, *appid, Duration::from_secs(20))?),
         Request::Screenshots { limit } => json(steam::screenshots(machine, *limit)),
         Request::Proton { appid } => json(steam::proton(machine, *appid)?),
+        Request::ControlInstall => json(control::install(machine)?),
         Request::Shortcuts => json(steam::shortcuts(machine)),
         Request::SteamAdd { project } => json(deploy::run::add_to_steam(machine, project)?),
         Request::SaveBackup { appid } => json(steam::saves::backup(machine, *appid)?),
@@ -118,6 +119,7 @@ fn supports_dry_run(request: &Request) -> bool {
             | Request::AgentDeploy { .. }
             | Request::Launch { .. }
             | Request::Quit { .. }
+            | Request::ControlInstall
             | Request::SteamAdd { .. }
             | Request::SaveBackup { .. }
             | Request::SaveRestore { .. }

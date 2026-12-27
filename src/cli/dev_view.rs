@@ -12,6 +12,10 @@ use crate::telemetry::{Metric, Tri};
 
 const SHOWN: usize = 40;
 
+pub fn files(count: usize) -> String {
+    if count == 1 { "1 file".into() } else { format!("{count} files") }
+}
+
 pub fn changes(changes: &Changes, preview: bool) -> String {
     let mut out = String::new();
     let (copy, delete) = if preview { ("would copy", "would delete") } else { ("copied", "deleted") };
@@ -19,7 +23,7 @@ pub fn changes(changes: &Changes, preview: bool) -> String {
         if names.is_empty() {
             continue;
         }
-        let _ = writeln!(out, "{verb} {} files", names.len());
+        let _ = writeln!(out, "{verb} {}", files(names.len()));
         for name in names.iter().take(SHOWN) {
             let _ = writeln!(out, "  {name}");
         }

@@ -82,6 +82,7 @@ pub enum Request {
     Quit { appid: u64 },
     Screenshots { limit: usize },
     Proton { appid: u64 },
+    ControlInstall,
     Shortcuts,
     SteamAdd { project: String },
     SaveBackup { appid: u64 },

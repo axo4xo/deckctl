@@ -15,7 +15,24 @@ const EV_KEY: u16 = 1;
 const VOLUME_DOWN: u16 = 114;
 const VOLUME_UP: u16 = 115;
 /// `struct input_event` on 64-bit Linux: a 16-byte timestamp, type, code, value.
-const EVENT_SIZE: usize = 24;
+pub const EVENT_SIZE: usize = 24;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawEvent {
+    pub kind: u16,
+    pub code: u16,
+    pub value: i32,
+}
+
+impl RawEvent {
+    pub fn parse(event: &[u8; EVENT_SIZE]) -> Self {
+        Self {
+            kind: u16::from_ne_bytes([event[16], event[17]]),
+            code: u16::from_ne_bytes([event[18], event[19]]),
+            value: i32::from_ne_bytes([event[20], event[21], event[22], event[23]]),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
@@ -24,9 +41,7 @@ pub struct Key {
 }
 
 pub fn parse(event: &[u8; EVENT_SIZE]) -> Option<Key> {
-    let kind = u16::from_ne_bytes([event[16], event[17]]);
-    let code = u16::from_ne_bytes([event[18], event[19]]);
-    let value = i32::from_ne_bytes([event[20], event[21], event[22], event[23]]);
+    let RawEvent { kind, code, value } = RawEvent::parse(event);
     // Value 2 is auto-repeat of a key that is already down.
     (kind == EV_KEY && value != 2).then_some(Key { code, pressed: value == 1 })
 }

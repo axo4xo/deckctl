@@ -210,6 +210,7 @@ pub fn teardown(machine: &Machine, _config: &Config) -> Result<()> {
     for unit in units.lines().filter_map(|l| l.split_whitespace().next()) {
         machine.run(machine.user_systemctl(["stop", unit]))?;
     }
+    crate::control::uninstall(machine)?;
     let directory = machine.home.join(".config/systemd/user");
     for path in crate::platform::list(&directory) {
         if crate::platform::name(&path).starts_with("deckctl-") {

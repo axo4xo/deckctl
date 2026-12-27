@@ -66,6 +66,7 @@ pub fn write_desktop_file(path: &Path, name: &str, comment: &str, program: &Path
     store::write_atomic(path, text.as_bytes())
 }
 
+/// Entries without an ID are placeholders that Steam cannot start either.
 /// Fields: 0 = nested map, 1 = string, 2 = 32-bit number, 8 = end of map.
 fn parse(bytes: &[u8]) -> Vec<Shortcut> {
     let mut found = Vec::new();
@@ -82,7 +83,7 @@ fn parse(bytes: &[u8]) -> Vec<Shortcut> {
         at += 1;
         if kind == 8 {
             // Entries sit two levels deep: shortcuts > "0" > fields.
-            if depth == 2 && !current.name.is_empty() {
+            if depth == 2 && current.appid != 0 && !current.name.is_empty() {
                 found.push(current.clone());
             }
             depth -= 1;

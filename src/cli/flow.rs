@@ -1,5 +1,4 @@
 //! Submitting jobs, following them, and waking the Deck first when asked to.
-use std::io::Read;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -8,19 +7,11 @@ use super::app::{App, QUICK};
 use super::{output, view, wake};
 use crate::error::{Error, Kind, Result};
 use crate::modes::Action;
-use crate::modes::jobs::{Job, Status};
+use crate::modes::jobs::{self as deck_jobs, Job, Status};
 use crate::protocol::Request;
 
 /// A job may run this long while we watch. It continues on the Deck if we stop.
 const WATCH: u64 = 3600;
-
-pub fn new_key() -> Result<String> {
-    let mut bytes = [0; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .map_err(|e| Error::io("/dev/urandom", e))?;
-    Ok(crate::telemetry::hex(&bytes))
-}
 
 pub struct Options {
     pub wake: bool,
@@ -48,7 +39,7 @@ pub fn act(app: &App, action: Action, options: Options) -> Result<()> {
     if options.wake {
         wake::ensure(app)?;
     }
-    let job = submit(app, &new_key()?, &action)?;
+    let job = submit(app, &deck_jobs::new_key()?, &action)?;
     if options.detach {
         app.show(&job, |job| format!("job {} accepted, follow it with `deckctl logs --follow {}`\n", job.id, job.id));
         return Ok(());

@@ -46,6 +46,15 @@ pub struct Job {
     pub error: Option<Error>,
 }
 
+/// A random idempotency key for one request.
+pub fn new_key() -> Result<String> {
+    let mut bytes = [0; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .map_err(|e| Error::io("/dev/urandom", e))?;
+    Ok(crate::telemetry::hex(&bytes))
+}
+
 pub fn unit(id: &str) -> String {
     format!("deckctl-job-{id}.service")
 }

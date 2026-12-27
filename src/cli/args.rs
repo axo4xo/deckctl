@@ -187,6 +187,8 @@ pub enum Command {
     },
     /// Games that Steam is downloading or updating
     Downloads,
+    /// Open the controller menu. Runs on the Deck itself
+    Control,
     /// Steam entries for deckctl's own programs
     Steam {
         #[command(subcommand)]
@@ -511,6 +513,8 @@ pub enum BenchmarkCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum SteamCommand {
+    /// Add the Deck Control menu to Steam and to the desktop
+    Setup,
     /// Non-Steam entries in the library
     Shortcuts,
     /// Add a deployed project, so Gaming Mode can show it

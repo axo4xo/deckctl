@@ -69,6 +69,10 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             Ok(appid) => remote::stop(&app, appid)?,
             Err(_) => dev::stop(&app, &target)?,
         },
+        Command::Control => {
+            crate::platform::require_linux()?;
+            crate::control::run(&Machine::real()?)?;
+        }
         Command::Steam { command } => remote::steam(&app, command)?,
         Command::Saves { command } => remote::saves(&app, command)?,
         Command::Downloads => remote::downloads(&app)?,

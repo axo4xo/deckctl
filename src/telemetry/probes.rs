@@ -367,6 +367,9 @@ pub fn running_game(machine: &Machine) -> Option<Game> {
             return None;
         }
         let command = std::fs::read(dir.join("cmdline")).ok()?;
+        if crate::control::is_own_launcher(&command) {
+            return None;
+        }
         let appid = command
             .split(|b| *b == 0)
             .find_map(|arg| std::str::from_utf8(arg).ok()?.strip_prefix("AppId=")?.parse().ok())?;
