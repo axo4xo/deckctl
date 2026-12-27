@@ -37,6 +37,7 @@ pub fn progress(message: &str) {
 
 pub fn event(event: &Event) {
     match event.level {
+        Level::Output => text(&format!("{}\n", event.message)),
         Level::Info => progress(&event.message),
         Level::Warn => eprintln!("{} {}", paint(Color::Yellow, "warning:", Stream::Stderr), event.message),
         Level::Error => eprintln!("{} {}", paint(Color::Red, "failed:", Stream::Stderr), event.message),

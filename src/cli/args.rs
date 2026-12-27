@@ -92,6 +92,105 @@ pub enum Command {
         #[command(subcommand)]
         command: FanCommand,
     },
+    /// Keep the Deck awake with every display off
+    Headless(Start),
+    /// Start or reuse a server, verify it, then go headless
+    Host {
+        #[arg(default_value = "minecraft")]
+        server: String,
+        #[command(flatten)]
+        start: Start,
+    },
+    /// Accept agent jobs, then go headless
+    Work(Start),
+    /// Back to a visible Gaming Mode. Servers and jobs keep running
+    Play(Start),
+    /// Visible Desktop Mode. Servers and jobs keep running
+    Desktop(Start),
+    /// Switch between presets
+    Mode { preset: Preset },
+    /// Control the screen without touching anything else
+    Display {
+        #[command(subcommand)]
+        command: DisplayCommand,
+    },
+    /// End the session: close routes, save and stop its servers, allow sleep
+    Down {
+        /// Seconds of warning for connected players
+        #[arg(long, default_value_t = 30)]
+        countdown: u64,
+        /// Also stop servers that already ran before the session
+        #[arg(long)]
+        include_reused: bool,
+    },
+    /// Get a usable screen back, whatever state things are in
+    Recover {
+        #[command(subcommand)]
+        command: Option<RecoverCommand>,
+    },
+    /// Suspend the Deck, unless something still needs it
+    Sleep,
+    /// Wake the Deck and wait until it really answers
+    Wake {
+        #[command(subcommand)]
+        command: Option<WakeCommand>,
+    },
+    /// Recent operations, or one of them
+    Jobs { id: Option<String> },
+    /// Log of a job, the newest one by default
+    Logs {
+        id: Option<String>,
+        /// Reattach and follow until the job ends
+        #[arg(long, short)]
+        follow: bool,
+    },
+    /// Manage a configured server without touching the screen
+    Server {
+        #[command(subcommand)]
+        command: ServerCommand,
+    },
+    /// Shortcut for `server <command> minecraft`
+    Mc {
+        #[command(subcommand)]
+        command: McCommand,
+    },
+    /// Public routes and latency
+    Net {
+        #[command(subcommand)]
+        command: NetCommand,
+    },
+    /// Background jobs that deckctl runs on the Deck
+    Agents {
+        #[command(subcommand)]
+        command: AgentsCommand,
+    },
+    /// T3 Code on the Deck
+    T3 {
+        #[command(subcommand)]
+        command: T3Command,
+    },
+    /// Installed games
+    Games {
+        /// Include Proton and the Steam runtimes
+        #[arg(long)]
+        all: bool,
+    },
+    /// Start a game through Steam and check that it runs
+    Launch { appid: u64 },
+    /// Ask a running game to quit
+    Stop { appid: u64 },
+    /// Games that Steam is downloading or updating
+    Downloads,
+    /// Newest Steam screenshots
+    Screenshots {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Proton prefix and logs of a game
+    Proton {
+        #[command(subcommand)]
+        command: ProtonCommand,
+    },
     /// Print a shell completion script
     Completions { shell: clap_complete::Shell },
     #[command(hide = true)]
@@ -120,4 +219,217 @@ pub enum InternalCommand {
     Selftest,
     MergeConfig,
     Teardown,
+    Job { id: String },
+    Restore { generation: u64 },
+    Guard,
+    Route,
+}
+
+#[derive(Debug, Clone, Copy, Args)]
+pub struct Start {
+    /// Wake the Deck first if it is asleep
+    #[arg(long)]
+    pub wake: bool,
+    /// Print the job ID and return, instead of following the job
+    #[arg(long)]
+    pub detach: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Preset {
+    /// Same as `play`
+    Gaming,
+    /// Same as `host minecraft`
+    Server,
+    /// Same as `work`
+    Development,
+    /// Gaming Mode, no new agent work, battery first
+    Portable,
+    /// Stay awake only while something plays
+    Media,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DisplayCommand {
+    /// Switch the screen on now
+    #[command(alias = "restore")]
+    On,
+    /// Show every output as the kernel sees it
+    Status,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RecoverCommand {
+    /// Go dark for 30 seconds and prove the button gesture
+    Test,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WakeCommand {
+    /// Inspect the wake path, or show the last known one
+    Doctor,
+    /// Enable wake on one adapter and save the sender settings
+    Setup {
+        #[arg(long)]
+        interface: Option<String>,
+        /// Reconnect the network now, so the setting takes effect
+        #[arg(long)]
+        reconnect: bool,
+    },
+    /// Put the Deck's original wake settings back
+    Restore,
+    /// Suspend and wake the Deck once, with someone next to it
+    Test {
+        /// Seconds of real sleep before the wake request
+        #[arg(long, default_value_t = 60)]
+        asleep: u64,
+        /// Confirms that somebody can press the power button if the wake fails
+        #[arg(long)]
+        i_can_press_the_button: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ServerCommand {
+    Start {
+        name: String,
+    },
+    Stop {
+        name: String,
+        #[arg(long, default_value_t = 30)]
+        countdown: u64,
+    },
+    Restart {
+        name: String,
+        #[arg(long, default_value_t = 30)]
+        countdown: u64,
+    },
+    /// All servers, or one
+    Status {
+        name: Option<String>,
+    },
+    Logs {
+        name: String,
+        #[arg(long, short)]
+        follow: bool,
+        #[arg(long, default_value_t = 50)]
+        lines: u32,
+    },
+    /// Memory, tick time and ping
+    Stats {
+        name: String,
+    },
+    Players {
+        name: String,
+    },
+    /// Consistent backup while the server keeps running
+    Backup {
+        name: String,
+    },
+    Backups {
+        name: String,
+    },
+    /// Unpack a backup into a separate directory and check it
+    Restore {
+        name: String,
+        id: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McCommand {
+    Start,
+    Stop {
+        #[arg(long, default_value_t = 30)]
+        countdown: u64,
+    },
+    Restart {
+        #[arg(long, default_value_t = 30)]
+        countdown: u64,
+    },
+    Status,
+    Logs {
+        #[arg(long, short)]
+        follow: bool,
+        #[arg(long, default_value_t = 50)]
+        lines: u32,
+    },
+    Stats,
+    Players,
+    Backup,
+    Backups,
+    Restore {
+        id: Option<String>,
+    },
+}
+
+impl McCommand {
+    pub fn into_server(self) -> ServerCommand {
+        let name = "minecraft".to_string();
+        match self {
+            McCommand::Start => ServerCommand::Start { name },
+            McCommand::Stop { countdown } => ServerCommand::Stop { name, countdown },
+            McCommand::Restart { countdown } => ServerCommand::Restart { name, countdown },
+            McCommand::Status => ServerCommand::Status { name: Some(name) },
+            McCommand::Logs { follow, lines } => ServerCommand::Logs { name, follow, lines },
+            McCommand::Stats => ServerCommand::Stats { name },
+            McCommand::Players => ServerCommand::Players { name },
+            McCommand::Backup => ServerCommand::Backup { name },
+            McCommand::Backups => ServerCommand::Backups { name },
+            McCommand::Restore { id } => ServerCommand::Restore { name, id },
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum NetCommand {
+    /// What is configured and what is open
+    Status,
+    /// Check an address the way a player reaches it
+    Test { address: Option<String> },
+    /// Open the public route of a server
+    Expose { server: String },
+    /// Close the public route of a server
+    Hide { server: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AgentsCommand {
+    /// Admission, limits and running jobs
+    #[command(alias = "top", alias = "limits")]
+    Status,
+    /// Log of a background job
+    Logs {
+        unit: String,
+        #[arg(long, short)]
+        follow: bool,
+    },
+    /// Accept new jobs
+    Enable,
+    /// Refuse new jobs
+    Disable,
+    /// Finish running jobs, refuse new ones
+    Drain,
+    /// Run a command as a limited background job
+    Deploy {
+        /// Working directory on the Deck
+        #[arg(long, default_value = "~")]
+        directory: String,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum T3Command {
+    Status,
+    Doctor,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProtonCommand {
+    /// Where the game's Windows files live
+    Prefix { appid: u64 },
+    /// The log written with PROTON_LOG=1
+    Logs { appid: u64 },
 }

@@ -1,18 +1,22 @@
 //! Operations as executed on the machine they affect, whether requested locally or over SSH.
-mod doctor;
+pub mod doctor;
+mod logs;
 
-use std::io::{Read, Write};
+use std::io::{BufRead, Write};
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::config::Config;
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::modes::{actions, jobs, screen, state};
 use crate::platform::Machine;
-use crate::protocol::{Envelope, Event, Frame, Hello, PROTOCOL, Request};
-use crate::telemetry;
+use crate::power::sleep;
+use crate::protocol::{Envelope, Event, Frame, Hello, Overview, PROTOCOL, Request, ServerStats};
+use crate::services::{Service, backup};
 use crate::transport::OnEvent;
+use crate::{agents, steam, telemetry, wake};
 
 pub struct Context {
     pub machine: Machine,
@@ -24,11 +28,19 @@ impl Context {
     pub fn real() -> Result<Self> {
         Ok(Self { machine: Machine::real()?, config: Config::load_default().unwrap_or_default() })
     }
+
+    fn service<'a>(&'a self, name: &'a str) -> Result<Service<'a>> {
+        Ok(Service::new(&self.machine, name, self.config.server(name)?))
+    }
 }
 
-pub fn handle(context: &Context, envelope: &Envelope, _on_event: OnEvent) -> Result<Value> {
+pub fn handle(context: &Context, envelope: &Envelope, on_event: OnEvent) -> Result<Value> {
     envelope.check_version()?;
-    let machine = &context.machine;
+    let Context { machine, config } = context;
+    let dry_run = envelope.dry_run;
+    if dry_run && !supports_dry_run(&envelope.request) {
+        return Err(Error::usage("this command has no dry run, nothing was changed"));
+    }
     match &envelope.request {
         Request::Hello => json(Hello {
             version: crate::VERSION.into(),
@@ -36,11 +48,84 @@ pub fn handle(context: &Context, envelope: &Envelope, _on_event: OnEvent) -> Res
             protocol: PROTOCOL,
             identity: telemetry::identity(machine),
         }),
-        Request::Status => json(telemetry::gather(machine)),
+        Request::Status => json(overview(context)),
         Request::Doctor => json(doctor::run(context)),
         Request::Processes { limit } => {
             json(telemetry::processes(machine, (*limit).min(200), Duration::from_millis(500)))
         }
+        Request::Submit { key, action } => json(jobs::submit(machine, key, action.clone())?),
+        Request::Jobs => json(jobs::list(machine)),
+        Request::Job { id } => json(jobs::get(machine, id)?),
+        Request::Follow { id } => json(jobs::follow(machine, id, on_event)?),
+        Request::DisplayOn => json(screen::light(machine)?),
+        Request::Recover => actions::recover(machine),
+        Request::Sleep => json(sleep::sleep(machine, dry_run)?),
+        Request::SuspendCount => json(sleep::suspend_count(machine)?),
+        Request::WakeInspect => json(wake::inspect(machine)),
+        Request::WakeSetup { interface, reconnect } => {
+            json(wake::inspect::setup(machine, interface.as_deref(), *reconnect, dry_run)?)
+        }
+        Request::WakeRestore => json(wake::inspect::restore(machine)?),
+        Request::ServerLogs { server, follow, lines } => {
+            logs::stream(context.service(server)?.log_command(*follow, *lines), on_event).and_then(json)
+        }
+        Request::ServerStats { server } => json(server_stats(&context.service(server)?)),
+        Request::Backups { server } => json(backup::list_all(machine, server)),
+        Request::Restore { server, id } => json(backup::restore(&context.service(server)?, id.as_deref())?),
+        Request::Agents => json(agents::status(machine, config)?),
+        Request::AgentAdmission { admission } => json(agents::set_admission(machine, *admission)?),
+        Request::AgentDeploy { key, directory, argv } => json(agents::deploy(machine, config, key, directory, argv)?),
+        Request::AgentLogs { unit, follow } => {
+            logs::stream(agents::log_command(unit, *follow)?, on_event).and_then(json)
+        }
+        Request::T3Status => json(agents::t3::status(machine)),
+        Request::T3Doctor => json(agents::t3::doctor(machine)),
+        Request::Apps => json(steam::apps(machine)?),
+        Request::Launch { appid } => json(steam::launch(machine, *appid, Duration::from_secs(60))?),
+        Request::Quit { appid } => json(steam::stop(machine, *appid, Duration::from_secs(20))?),
+        Request::Screenshots { limit } => json(steam::screenshots(machine, *limit)),
+        Request::Proton { appid } => json(steam::proton(machine, *appid)?),
+    }
+}
+
+/// Requests that only read, or that can describe their change without making it.
+fn supports_dry_run(request: &Request) -> bool {
+    !matches!(
+        request,
+        Request::Submit { .. }
+            | Request::DisplayOn
+            | Request::Recover
+            | Request::WakeRestore
+            | Request::Restore { .. }
+            | Request::AgentAdmission { .. }
+            | Request::AgentDeploy { .. }
+            | Request::Launch { .. }
+            | Request::Quit { .. }
+    )
+}
+
+fn overview(context: &Context) -> Overview {
+    let Context { machine, config } = context;
+    Overview {
+        snapshot: telemetry::gather(machine),
+        session: state::load(machine),
+        services: config.server.iter().map(|(name, server)| Service::new(machine, name, server).state()).collect(),
+        active_jobs: jobs::list(machine).into_iter().filter(|j| j.status.is_active()).collect(),
+    }
+}
+
+fn server_stats(service: &Service) -> ServerStats {
+    let state = service.state();
+    if state.active != "active" || service.require_minecraft().is_err() {
+        return ServerStats { state, ping: None, ticks: None, player_list: None, problem: None };
+    }
+    let ping = service.ping();
+    ServerStats {
+        state,
+        ticks: service.rcon("tick query").ok(),
+        player_list: service.rcon("list").ok(),
+        problem: ping.as_ref().err().map(|e| e.message.clone()),
+        ping: ping.ok(),
     }
 }
 
@@ -48,23 +133,28 @@ fn json(value: impl Serialize) -> Result<Value> {
     Ok(serde_json::to_value(value)?)
 }
 
-/// `deckctl internal rpc`: one request on stdin, frames on stdout.
+/// `deckctl internal rpc`: one request line on stdin, frames on stdout.
 pub fn serve_stdio() -> Result<()> {
-    let mut input = Vec::new();
-    std::io::stdin()
-        .take(4 << 20)
-        .read_to_end(&mut input)
-        .map_err(|e| crate::error::Error::io("stdin", e))?;
-    let answer = serde_json::from_slice::<Envelope>(&input)
-        .map_err(Into::into)
-        .and_then(|envelope| {
-            handle(&Context::real()?, &envelope, &mut |event: Event| send(&Frame::Event { event }))
-        });
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).map_err(|e| Error::io("stdin", e))?;
+    let answer = serde_json::from_str::<Envelope>(&line).map_err(Into::into).and_then(|envelope| {
+        if envelope.request.is_stream() {
+            std::thread::spawn(exit_with_client);
+        }
+        handle(&Context::real()?, &envelope, &mut |event: Event| send(&Frame::Event { event }))
+    });
     send(&match answer {
         Ok(data) => Frame::Done { data },
         Err(error) => Frame::Failed { error },
     });
     Ok(())
+}
+
+/// Streams only show something. When the client's end of stdin closes, nobody is watching.
+fn exit_with_client() {
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    logs::stop_child();
+    std::process::exit(0);
 }
 
 /// A vanished client is not an error, the accepted work continues without it.

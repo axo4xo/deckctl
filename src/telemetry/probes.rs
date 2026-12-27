@@ -41,7 +41,7 @@ pub fn gather(machine: &Machine) -> Snapshot {
                 .map(|s| s.reading.clone())
                 .unwrap_or_else(|| Metric::unknown("RPM", "no fan sensor")),
             network: network(machine, &addresses.join().unwrap_or_default()),
-            game: game(machine),
+            game: running_game(machine),
             storage: storage.join().unwrap_or_default(),
             inhibitors: inhibitors.join().unwrap_or_default(),
             cpu: Cpu {
@@ -81,10 +81,7 @@ pub fn identity(machine: &Machine) -> Identity {
         kernel: text("/proc/sys/kernel/osrelease"),
         arch: std::env::consts::ARCH.into(),
         machine: if machine_id.is_empty() { "unknown".into() } else { fingerprint(&machine_id) },
-        uptime_seconds: machine
-            .read("/proc/uptime")
-            .and_then(|t| t.split('.').next()?.parse().ok())
-            .unwrap_or(0),
+        uptime_seconds: machine.read("/proc/uptime").and_then(|t| t.split('.').next()?.parse().ok()).unwrap_or(0),
     }
 }
 
@@ -155,9 +152,7 @@ fn power(machine: &Machine) -> Power {
     }
     let read = |file: &str| -> Option<f64> { read_trimmed(&battery.as_ref()?.join(file))?.parse().ok() };
     // Firmware reports either power (µW) or current and voltage (µA, µV).
-    let watts = read("power_now")
-        .map(|v| v / 1e6)
-        .or_else(|| Some(read("current_now")? * read("voltage_now")? / 1e12));
+    let watts = read("power_now").map(|v| v / 1e6).or_else(|| Some(read("current_now")? * read("voltage_now")? / 1e12));
     let health = read("charge_full")
         .zip(read("charge_full_design"))
         .or_else(|| read("energy_full").zip(read("energy_full_design")))
@@ -243,7 +238,12 @@ pub fn sensors(machine: &Machine) -> Vec<Sensor> {
                 "curr" => (1e3, "A"),
                 _ => continue,
             };
-            let value = read_trimmed(&file).and_then(|v| v.parse::<f64>().ok()).map(|v| v / scale);
+            let read = |file: &Path| read_trimmed(file)?.parse::<f64>().ok();
+            // amdgpu sometimes averages an empty window to exactly 0 W.
+            let value = read(&file)
+                .filter(|v| !averaged || *v > 0.0)
+                .or_else(|| averaged.then(|| read(&dir.join(format!("{channel}_input"))))?)
+                .map(|v| v / scale);
             sensors.push(Sensor {
                 chip: chip.clone(),
                 label: read_trimmed(&dir.join(format!("{channel}_label"))).unwrap_or_else(|| channel.into()),
@@ -256,7 +256,20 @@ pub fn sensors(machine: &Machine) -> Vec<Sensor> {
 
 /// Free space from `df`, which already knows the mounted filesystems.
 fn storage(machine: &Machine) -> Vec<Disk> {
-    let args = ["--output=target,fstype,size,avail", "-B1", "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay", "-x", "efivarfs", "-x", "squashfs"];
+    let args = [
+        "--output=target,fstype,size,avail",
+        "-B1",
+        "-x",
+        "tmpfs",
+        "-x",
+        "devtmpfs",
+        "-x",
+        "overlay",
+        "-x",
+        "efivarfs",
+        "-x",
+        "squashfs",
+    ];
     let Ok(output) = machine.run(Cmd::new("df", args)) else { return Vec::new() };
     let mut disks: Vec<Disk> = output.stdout.lines().skip(1).filter_map(parse_df).collect();
     disks.retain(|disk| disk.mount == "/" || disk.mount == "/home" || disk.mount.starts_with("/run/media/"));
@@ -323,7 +336,14 @@ fn network(machine: &Machine, addresses: &[(String, String)]) -> Vec<Interface> 
 }
 
 pub fn inhibitors(machine: &Machine) -> Vec<Inhibitor> {
-    let args = ["--json=short", "call", "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListInhibitors"];
+    let args = [
+        "--json=short",
+        "call",
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+        "ListInhibitors",
+    ];
     let parse = |text: &str| -> Option<Vec<Inhibitor>> {
         let value: serde_json::Value = serde_json::from_str(text).ok()?;
         let rows = value.pointer("/data/0")?.as_array()?;
@@ -340,7 +360,7 @@ pub fn inhibitors(machine: &Machine) -> Vec<Inhibitor> {
 }
 
 /// Steam starts every game under `reaper SteamLaunch AppId=<id>`.
-fn game(machine: &Machine) -> Option<Game> {
+pub fn running_game(machine: &Machine) -> Option<Game> {
     machine.list("/proc").iter().find_map(|dir| {
         let pid = name(dir).parse().ok()?;
         if read_trimmed(&dir.join("comm"))? != "reaper" {

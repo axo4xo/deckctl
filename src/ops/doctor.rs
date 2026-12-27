@@ -7,13 +7,7 @@ use crate::telemetry::{self, Tri};
 pub fn run(context: &Context) -> Vec<Check> {
     let machine = &context.machine;
     let snapshot = telemetry::gather(machine);
-    let mut checks = vec![
-        os(&snapshot),
-        user_manager(machine),
-        linger(machine),
-        path(machine),
-        sshd(machine),
-    ];
+    let mut checks = vec![os(&snapshot), user_manager(machine), linger(machine), path(machine), sshd(machine)];
     checks.push(match snapshot.power.ac {
         Tri::Yes => Check::new("power.ac", Outcome::Ok, "running on AC"),
         Tri::No => Check::new("power.ac", Outcome::Warn, "running on battery, hosting needs AC by default"),

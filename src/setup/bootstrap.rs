@@ -62,7 +62,8 @@ pub fn bootstrap(request: &Bootstrap, progress: &mut dyn FnMut(&str)) -> Result<
     };
     let ssh = Ssh::new(&request.host.ssh)?;
     if installed {
-        let listing = ssh.run(&ssh.cmd(&["sha256sum", &format!(".local/share/deckctl/releases/{}/deckctl", plan.release)])?)?;
+        let listing =
+            ssh.run(&ssh.cmd(&["sha256sum", &format!(".local/share/deckctl/releases/{}/deckctl", plan.release)])?)?;
         plan.already_installed = listing.stdout.starts_with(&digest);
     }
     if request.dry_run {
@@ -74,8 +75,7 @@ pub fn bootstrap(request: &Bootstrap, progress: &mut dyn FnMut(&str)) -> Result<
     }
     progress("verifying and activating");
     let output = ssh.script(ACTIVATE, &[&plan.release, &digest])?;
-    plan.previous =
-        properties(&output).get("previous").filter(|p| !p.is_empty()).map(|p| p.to_string());
+    plan.previous = properties(&output).get("previous").filter(|p| !p.is_empty()).map(|p| p.to_string());
 
     progress("merging the host's own config");
     push_config(&ssh, &binary, &request.config.for_host(request.name)?)?;
@@ -134,7 +134,10 @@ fn locate(explicit: Option<&Path>) -> Result<PathBuf> {
         None => {
             let name = "x86_64-unknown-linux-gnu/deckctl";
             let near = std::env::current_exe().ok().and_then(|exe| {
-                exe.canonicalize().ok()?.ancestors().find_map(|dir| Some(dir.join("dist").join(name)).filter(|p| p.exists()))
+                exe.canonicalize()
+                    .ok()?
+                    .ancestors()
+                    .find_map(|dir| Some(dir.join("dist").join(name)).filter(|p| p.exists()))
             });
             near.into_iter().chain([paths::data_dir()?.join(name)]).collect()
         }
@@ -145,7 +148,10 @@ fn locate(explicit: Option<&Path>) -> Result<PathBuf> {
 }
 
 fn upload(ssh: &Ssh, local: &Path, release: &str) -> Result<()> {
-    let local = local.to_str().filter(|p| !p.contains(['"', '\n'])).ok_or_else(|| Error::usage("unusual characters in the binary path"))?;
+    let local = local
+        .to_str()
+        .filter(|p| !p.contains(['"', '\n']))
+        .ok_or_else(|| Error::usage("unusual characters in the binary path"))?;
     let releases = ".local/share/deckctl/releases";
     let mut batch = String::new();
     for dir in [".local", ".local/share", ".local/share/deckctl", releases, &format!("{releases}/{release}")] {

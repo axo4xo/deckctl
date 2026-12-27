@@ -161,9 +161,9 @@ impl WakeConfig {
             )));
         }
         match self.network {
-            Some(network) if network.broadcast() != broadcast => Err(Error::config(format!(
-                "wake.broadcast {broadcast} does not belong to wake.network {network}"
-            ))),
+            Some(network) if network.broadcast() != broadcast => {
+                Err(Error::config(format!("wake.broadcast {broadcast} does not belong to wake.network {network}")))
+            }
             Some(_) => Ok(()),
             None => Err(Error::config("wake.broadcast needs wake.network")),
         }
@@ -223,8 +223,7 @@ impl ServerConfig {
         match &self.unit {
             Some(unit) => {
                 let stem = unit.strip_suffix(".service").unwrap_or_default();
-                let valid = !stem.is_empty()
-                    && stem.chars().all(|c| c.is_ascii_alphanumeric() || "-_@.".contains(c));
+                let valid = !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphanumeric() || "-_@.".contains(c));
                 if !valid {
                     return Err(Error::config(format!("unit \"{unit}\" is not a service unit name")));
                 }
@@ -358,9 +357,7 @@ impl ProjectConfig {
 pub fn check_relative(field: &str, path: &str) -> Result<()> {
     let path_ref = std::path::Path::new(path);
     let inside = !path.is_empty()
-        && path_ref
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
+        && path_ref.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
     if inside {
         return Ok(());
     }

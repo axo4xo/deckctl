@@ -47,6 +47,14 @@ impl Ssh {
         Ok(ssh)
     }
 
+    /// Uses exactly one key, for hosts that only accept a restricted command from it.
+    pub fn with_identity(target: &str, key: &std::path::Path) -> Result<Self> {
+        let mut ssh = Self::fresh(target)?;
+        ssh.option("IdentitiesOnly=yes");
+        ssh.option(&format!("IdentityFile={}", key.display()));
+        Ok(ssh)
+    }
+
     fn option(&mut self, value: &str) {
         self.options.extend(["-o".to_string(), value.to_string()]);
     }
@@ -98,9 +106,8 @@ pub fn classify(target: &str, stderr: &str) -> Error {
     let has = |needles: &[&str]| needles.iter().any(|needle| stderr.contains(needle));
     let detail = last_line(stderr);
     if has(&["REMOTE HOST IDENTIFICATION HAS CHANGED"]) {
-        return Error::new(Kind::HostKey, format!("the host key of {target} has changed")).hint(
-            "verify the new fingerprint on the machine itself before you touch known_hosts",
-        );
+        return Error::new(Kind::HostKey, format!("the host key of {target} has changed"))
+            .hint("verify the new fingerprint on the machine itself before you touch known_hosts");
     }
     if has(&["Host key verification failed", "host key is known for"]) {
         return Error::new(Kind::HostKey, format!("{target} is not a trusted host yet"))
@@ -115,8 +122,14 @@ pub fn classify(target: &str, stderr: &str) -> Error {
         return Error::command(format!("{target} is awake but nothing listens for SSH"));
     }
     if has(&[
-        "timed out", "No route to host", "Host is down", "Could not resolve hostname",
-        "Network is unreachable", "Network is down", "not responding", "Operation timed out",
+        "timed out",
+        "No route to host",
+        "Host is down",
+        "Could not resolve hostname",
+        "Network is unreachable",
+        "Network is down",
+        "not responding",
+        "Operation timed out",
         "Connection closed by UNKNOWN",
     ]) {
         return Error::unreachable(format!("{target} is not reachable: {detail}"));
@@ -140,6 +153,18 @@ impl SshTransport {
         }
         Ok(Self { name: name.into(), ssh: Ssh::new(&host.ssh)?, binary })
     }
+
+    /// Skips the shared connection, which may not have noticed a suspend yet.
+    pub fn fresh(name: &str, host: &HostConfig) -> Result<Self> {
+        let transport = Self::new(name, host)?;
+        Ok(Self { ssh: Ssh::fresh(&host.ssh)?, ..transport })
+    }
+
+    pub fn drop_shared_connection(host: &HostConfig) -> Result<()> {
+        let ssh = Ssh::new(&host.ssh)?;
+        let args = ssh.options.iter().cloned().chain(["-O", "exit", &host.ssh].map(String::from));
+        RealRunner.run(&Cmd::new("ssh", args)).map(drop)
+    }
 }
 
 impl Transport for SshTransport {
@@ -152,9 +177,13 @@ impl Transport for SshTransport {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| Error::io("ssh", e))?;
-        if let Some(mut stdin) = child.stdin.take() {
+        // Stays open until the answer is in: its end tells the helper that this client is gone.
+        let mut stdin = child.stdin.take();
+        if let Some(pipe) = stdin.as_mut() {
+            let mut line = serde_json::to_vec(envelope)?;
+            line.push(b'\n');
             // A failed write shows up as a missing answer below, with ssh's own error text.
-            let _ = stdin.write_all(&serde_json::to_vec(envelope)?);
+            let _ = pipe.write_all(&line);
         }
         let (send, receive) = mpsc::channel();
         if let Some(stdout) = child.stdout.take() {
@@ -188,14 +217,11 @@ impl Transport for SshTransport {
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(Error::timeout(format!(
-                        "{} did not answer within {} s",
-                        self.name,
-                        timeout.as_secs()
-                    )));
+                    return Err(Error::timeout(format!("{} did not answer within {} s", self.name, timeout.as_secs())));
                 }
             }
         };
+        drop(stdin);
         let status = child.wait().map_err(|e| Error::io("ssh", e))?;
         if let Some(answer) = answer {
             return answer;
@@ -219,7 +245,10 @@ mod tests {
         let changed = "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.";
         for (stderr, kind) in [
             (changed, Kind::HostKey),
-            ("No ED25519 host key is known for x and you have requested strict checking.\nHost key verification failed.", Kind::HostKey),
+            (
+                "No ED25519 host key is known for x and you have requested strict checking.\nHost key verification failed.",
+                Kind::HostKey,
+            ),
             ("deck@x: Permission denied (publickey,password).", Kind::Auth),
             ("ssh: connect to host x port 22: Operation timed out", Kind::Unreachable),
             ("ssh: connect to host x port 22: No route to host", Kind::Unreachable),

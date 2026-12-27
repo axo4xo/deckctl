@@ -15,9 +15,7 @@ impl Editor {
     pub fn open(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
             Ok(text) => Self::parse(&text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Self::parse(&format!("schema = {}\n", super::SCHEMA))
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::parse(&format!("schema = {}\n", super::SCHEMA)),
             Err(e) => Err(Error::io(path.display(), e)),
         }
     }
@@ -89,7 +87,8 @@ mod tests {
 
     #[test]
     fn edits_keep_comments_and_unrelated_settings() {
-        let mut editor = Editor::parse("schema = 1 # mine\n[host.a]\nssh = \"x\"\n[agents]\nenvironment = \"E\"\n").unwrap();
+        let mut editor =
+            Editor::parse("schema = 1 # mine\n[host.a]\nssh = \"x\"\n[agents]\nenvironment = \"E\"\n").unwrap();
         editor.set(&["host", "a", "wake", "mac"], "02:00:00:00:00:01").unwrap();
         editor.merge("schema = 1\n[host.a]\nssh = \"y\"\n").unwrap();
         let text = editor.text();

@@ -161,7 +161,15 @@ mod tests {
     fn mac_parsing() {
         assert_eq!("2:0:0:a:b:c".parse::<MacAddr>().unwrap().to_string(), "02:00:00:0a:0b:0c");
         assert_eq!("02-00-00-0A-0B-0C".parse::<MacAddr>().unwrap().to_string(), "02:00:00:0a:0b:0c");
-        for bad in ["", "ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00", "01:00:5e:00:00:01", "02:00:00:00:00", "02:00:00:00:00:00:00", "zz:00:00:00:00:00"] {
+        for bad in [
+            "",
+            "ff:ff:ff:ff:ff:ff",
+            "00:00:00:00:00:00",
+            "01:00:5e:00:00:01",
+            "02:00:00:00:00",
+            "02:00:00:00:00:00:00",
+            "zz:00:00:00:00:00",
+        ] {
             assert!(bad.parse::<MacAddr>().is_err(), "{bad}");
         }
     }

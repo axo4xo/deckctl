@@ -1,9 +1,13 @@
 //! Command definitions and dispatch. Handlers only parse, call and render.
 mod app;
 mod args;
+mod flow;
 mod output;
+mod remote;
 mod run;
+mod setup;
 mod view;
+mod wake;
 
 use std::process::ExitCode;
 

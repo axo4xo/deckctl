@@ -25,8 +25,7 @@ pub fn init(path: &Path, dry_run: bool) -> Result<bool> {
 /// Asks a host about itself over plain SSH, before any helper is installed.
 pub fn probe(target: &str) -> Result<Facts> {
     let output = Ssh::new(target)?.script(PROBE, &[])?;
-    let facts: Facts =
-        properties(&output).into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let facts: Facts = properties(&output).into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     if facts.contains_key("machine") {
         return Ok(facts);
     }
@@ -34,19 +33,14 @@ pub fn probe(target: &str) -> Result<Facts> {
 }
 
 /// Selects and validates an SSH target. Refuses to silently repoint a name at another machine.
-pub fn connect(
-    path: &Path,
-    name: &str,
-    ssh: Option<&str>,
-    gateway: Option<&str>,
-    dry_run: bool,
-) -> Result<Facts> {
+pub fn connect(path: &Path, name: &str, ssh: Option<&str>, gateway: Option<&str>, dry_run: bool) -> Result<Facts> {
     crate::config::check_name("host", name)?;
     let mut editor = Editor::open(path)?;
     let config = Config::parse(&editor.text())?;
     let known = config.host.get(name);
     let target = ssh.or(known.map(|host| host.ssh.as_str())).ok_or_else(|| {
-        Error::usage(format!("which SSH target is {name}?")).hint(format!("deckctl connect {name} --ssh <alias or user@host>"))
+        Error::usage(format!("which SSH target is {name}?"))
+            .hint(format!("deckctl connect {name} --ssh <alias or user@host>"))
     })?;
     let facts = probe(target)?;
     let identity = facts["machine"].as_str();

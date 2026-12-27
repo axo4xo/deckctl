@@ -35,8 +35,7 @@ fn samples(machine: &Machine) -> Vec<Sample> {
 /// Busiest processes over a short window. CPU is a percentage of one core, like `top`.
 pub fn processes(machine: &Machine, limit: usize, window: std::time::Duration) -> Vec<Process> {
     const TICKS_PER_SECOND: f64 = 100.0;
-    let before: std::collections::HashMap<u32, u64> =
-        samples(machine).into_iter().map(|s| (s.pid, s.ticks)).collect();
+    let before: std::collections::HashMap<u32, u64> = samples(machine).into_iter().map(|s| (s.pid, s.ticks)).collect();
     let started = std::time::Instant::now();
     std::thread::sleep(window);
     let after = samples(machine);

@@ -75,11 +75,7 @@ pub trait Runner: Send + Sync {
             return Ok(output.stdout);
         }
         let detail = output.stderr.lines().chain(output.stdout.lines()).rfind(|l| !l.trim().is_empty());
-        Err(Error::command(format!(
-            "{} failed: {}",
-            cmd.program,
-            detail.unwrap_or("no error output").trim()
-        )))
+        Err(Error::command(format!("{} failed: {}", cmd.program, detail.unwrap_or("no error output").trim())))
     }
 }
 
@@ -87,17 +83,12 @@ pub struct RealRunner;
 
 impl Runner for RealRunner {
     fn run(&self, cmd: &Cmd) -> Result<Output> {
-        let mut child = cmd
-            .command()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => {
-                    Error::unsupported(format!("{} is not installed", cmd.program))
+        let mut child =
+            cmd.command().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| {
+                match e.kind() {
+                    std::io::ErrorKind::NotFound => Error::unsupported(format!("{} is not installed", cmd.program)),
+                    _ => Error::io(&cmd.program, e),
                 }
-                _ => Error::io(&cmd.program, e),
             })?;
         let mut stdin = child.stdin.take();
         let mut stdout = child.stdout.take();
@@ -115,11 +106,9 @@ impl Runner for RealRunner {
             let stderr = err.join().unwrap_or_default();
             match status? {
                 Some(status) => Ok(Output { code: status.code(), stdout, stderr }),
-                None => Err(Error::timeout(format!(
-                    "{} did not finish within {} s",
-                    cmd.program,
-                    cmd.timeout.as_secs()
-                ))),
+                None => {
+                    Err(Error::timeout(format!("{} did not finish within {} s", cmd.program, cmd.timeout.as_secs())))
+                }
             }
         })
     }
@@ -171,11 +160,7 @@ impl FakeRunner {
         self.on_call(prefix, move |_| Ok(output.clone()))
     }
 
-    pub fn on_call(
-        mut self,
-        prefix: &str,
-        answer: impl Fn(&Cmd) -> Result<Output> + Send + Sync + 'static,
-    ) -> Self {
+    pub fn on_call(mut self, prefix: &str, answer: impl Fn(&Cmd) -> Result<Output> + Send + Sync + 'static) -> Self {
         self.rules.push((prefix.to_string(), Box::new(answer)));
         self
     }

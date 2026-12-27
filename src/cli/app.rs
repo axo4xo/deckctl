@@ -11,6 +11,9 @@ use crate::paths;
 use crate::protocol::{Envelope, Request};
 use crate::transport::{self, Transport};
 
+/// Seconds a simple question may take.
+pub const QUICK: u64 = 20;
+
 /// Global options plus lazily loaded config, shared by all handlers.
 pub struct App {
     pub global: Global,
@@ -42,16 +45,16 @@ impl App {
         self.call_on(&*transport::for_host(&name, &host)?, request, timeout)
     }
 
-    pub fn call_on<T: DeserializeOwned>(
-        &self,
-        transport: &dyn Transport,
-        request: Request,
-        timeout: u64,
-    ) -> Result<T> {
+    pub fn call_on<T: DeserializeOwned>(&self, transport: &dyn Transport, request: Request, timeout: u64) -> Result<T> {
         let envelope = Envelope::new(request, self.global.dry_run);
         transport::call_as(transport, &envelope, Duration::from_secs(timeout), &mut |event| {
             output::event(&event);
         })
+    }
+
+    /// Only for text without a structure of its own.
+    pub fn say(&self, message: &str) {
+        self.show(&message, |m| format!("{m}\n"));
     }
 
     /// Prints JSON or the human view, never both.

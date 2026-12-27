@@ -3,7 +3,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::agents::Admission;
 use crate::error::{Error, Result};
+use crate::modes::Action;
+use crate::modes::jobs::Job;
+use crate::modes::state::Session;
+use crate::services::State;
+use crate::telemetry::Snapshot;
 
 /// Bump on any incompatible change to `Request` or `Frame`.
 pub const PROTOCOL: u32 = 1;
@@ -43,6 +49,64 @@ pub enum Request {
     Status,
     Doctor,
     Processes { limit: usize },
+
+    Submit { key: String, action: Action },
+    Jobs,
+    Job { id: String },
+    Follow { id: String },
+    DisplayOn,
+    Recover,
+    Sleep,
+    SuspendCount,
+
+    WakeInspect,
+    WakeSetup { interface: Option<String>, reconnect: bool },
+    WakeRestore,
+
+    ServerLogs { server: String, follow: bool, lines: u32 },
+    ServerStats { server: String },
+    Backups { server: String },
+    Restore { server: String, id: Option<String> },
+
+    Agents,
+    AgentAdmission { admission: Admission },
+    AgentDeploy { key: String, directory: String, argv: Vec<String> },
+    AgentLogs { unit: String, follow: bool },
+    T3Status,
+    T3Doctor,
+
+    Apps,
+    Launch { appid: u64 },
+    Quit { appid: u64 },
+    Screenshots { limit: usize },
+    Proton { appid: u64 },
+}
+
+impl Request {
+    /// Runs until the client goes away, so the helper must notice when it does.
+    pub fn is_stream(&self) -> bool {
+        matches!(self, Request::Follow { .. } | Request::ServerLogs { .. } | Request::AgentLogs { .. })
+    }
+}
+
+/// Everything `status` shows in one round trip.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Overview {
+    pub snapshot: Snapshot,
+    /// What the user asked deckctl for, next to what the probes see.
+    pub session: Session,
+    pub services: Vec<State>,
+    pub active_jobs: Vec<Job>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerStats {
+    pub state: State,
+    pub ping: Option<crate::services::minecraft::Ping>,
+    /// Server's own tick report, as printed by the game.
+    pub ticks: Option<String>,
+    pub player_list: Option<String>,
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +115,8 @@ pub enum Level {
     Info,
     Warn,
     Error,
+    /// Log content for stdout, not progress.
+    Output,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

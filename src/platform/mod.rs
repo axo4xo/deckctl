@@ -29,12 +29,7 @@ impl Machine {
     }
 
     pub fn fixture(root: &Path, state: &Path, runner: Arc<dyn Runner>) -> Self {
-        Self {
-            root: root.to_path_buf(),
-            home: root.join("home/deck"),
-            state: state.to_path_buf(),
-            runner,
-        }
+        Self { root: root.to_path_buf(), home: root.join("home/deck"), state: state.to_path_buf(), runner }
     }
 
     pub fn path(&self, absolute: &str) -> PathBuf {
@@ -66,7 +61,8 @@ impl Machine {
     }
 
     pub fn user_systemctl<'a>(&self, args: impl IntoIterator<Item = &'a str>) -> Cmd {
-        Cmd::new("systemctl", ["--user", "--no-pager"].into_iter().chain(args)).env("XDG_RUNTIME_DIR", self.runtime_dir())
+        Cmd::new("systemctl", ["--user", "--no-pager"].into_iter().chain(args))
+            .env("XDG_RUNTIME_DIR", self.runtime_dir())
     }
 
     /// SSH sessions usually have this set, a fixed remote command may not.
@@ -86,9 +82,8 @@ pub fn read_trimmed(path: &Path) -> Option<String> {
 }
 
 pub fn list(path: &Path) -> Vec<PathBuf> {
-    let mut entries: Vec<_> = std::fs::read_dir(path)
-        .map(|dir| dir.flatten().map(|entry| entry.path()).collect())
-        .unwrap_or_default();
+    let mut entries: Vec<_> =
+        std::fs::read_dir(path).map(|dir| dir.flatten().map(|entry| entry.path()).collect()).unwrap_or_default();
     entries.sort();
     entries
 }

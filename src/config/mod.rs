@@ -16,18 +16,15 @@ pub const SCHEMA: u32 = 1;
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
-        let config: Config =
-            toml::from_str(text).map_err(|e| Error::config(format!("invalid config: {e}")))?;
+        let config: Config = toml::from_str(text).map_err(|e| Error::config(format!("invalid config: {e}")))?;
         config.validate()?;
         Ok(config)
     }
 
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => {
-                Error::config(format!("no config at {}", path.display()))
-                    .hint("run `deckctl init`, then `deckctl connect deck --ssh <alias>`")
-            }
+            std::io::ErrorKind::NotFound => Error::config(format!("no config at {}", path.display()))
+                .hint("run `deckctl init`, then `deckctl connect deck --ssh <alias>`"),
             _ => Error::io(path.display(), e),
         })?;
         Self::parse(&text)
@@ -90,9 +87,9 @@ impl Config {
     }
 
     pub fn host_name<'a>(&'a self, requested: Option<&'a str>) -> Result<&'a str> {
-        let name = requested.or(self.default_host.as_deref()).ok_or_else(|| {
-            Error::config("no host selected").hint("set default_host or pass --host")
-        })?;
+        let name = requested
+            .or(self.default_host.as_deref())
+            .ok_or_else(|| Error::config("no host selected").hint("set default_host or pass --host"))?;
         self.host
             .get_key_value(name)
             .map(|(key, _)| key.as_str())
@@ -116,12 +113,7 @@ impl Config {
             default_host: Some(name.to_string()),
             host: [(
                 name.to_string(),
-                HostConfig {
-                    ssh: String::new(),
-                    local: true,
-                    gateway: host.gateway.clone(),
-                    ..HostConfig::default()
-                },
+                HostConfig { ssh: String::new(), local: true, gateway: host.gateway.clone(), ..HostConfig::default() },
             )]
             .into(),
             server: self.server.iter().filter(|(_, s)| mine(&s.host)).map(own).collect(),
@@ -152,9 +144,7 @@ pub fn check_name(what: &str, name: &str) -> Result<()> {
     if valid {
         return Ok(());
     }
-    Err(Error::config(format!(
-        "{what} name \"{name}\" must be 1 to 32 characters of a-z, 0-9, - or _"
-    )))
+    Err(Error::config(format!("{what} name \"{name}\" must be 1 to 32 characters of a-z, 0-9, - or _")))
 }
 
 #[cfg(test)]
@@ -191,7 +181,10 @@ mod tests {
             ("schema = 1\n[host.a]\nssh = \"a;b\"", "ssh"),
             ("schema = 1\n[host.a]\nssh = \"a\"\n[host.a.wake]\nmac = \"nope\"", "MAC"),
             ("schema = 1\n[host.a]\nssh = \"a\"\n[host.a.wake]\nbroadcast = \"255.255.255.255\"", "broadcast"),
-            ("schema = 1\n[host.a]\nssh = \"a\"\n[server.m]\nkind = \"command\"\nhost = \"b\"\nargv = [\"x\"]", "unknown host"),
+            (
+                "schema = 1\n[host.a]\nssh = \"a\"\n[server.m]\nkind = \"command\"\nhost = \"b\"\nargv = [\"x\"]",
+                "unknown host",
+            ),
             ("schema = 1\n[host.a]\nssh = \"a\"\n[server.m]\nkind = \"command\"\nhost = \"a\"", "argv"),
             ("schema = 1\n[agents]\nenvironment = \"X\"\nwarn_below_percent = 101", "warn_below_percent"),
         ];
