@@ -63,13 +63,18 @@ pub fn gamepads(machine: Machine, sender: Sender<Message>) {
     });
 }
 
+/// Only the numbered pads that Steam makes. It forwards real controllers through them, so reading
+/// those as well would count every press twice. Without Steam, the Deck's buttons act as a keyboard.
+fn is_steam_pad(label: &str) -> bool {
+    label
+        .strip_prefix("Microsoft X-Box 360 pad ")
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
 fn pads(machine: &Machine) -> Vec<PathBuf> {
     let devices = machine.list("/sys/class/input").into_iter().filter(|dir| name(dir).starts_with("event"));
     devices
-        .filter(|dir| {
-            let label = read_trimmed(&dir.join("device/name")).unwrap_or_default();
-            label.contains("X-Box 360 pad") || label == "Steam Deck"
-        })
+        .filter(|dir| read_trimmed(&dir.join("device/name")).is_some_and(|label| is_steam_pad(&label)))
         .map(|dir| machine.path(&format!("/dev/input/{}", name(&dir))))
         .collect()
 }
@@ -119,6 +124,14 @@ impl Stick {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_steams_own_pads_are_read() {
+        assert!(is_steam_pad("Microsoft X-Box 360 pad 0"));
+        for other in ["Microsoft X-Box 360 pad", "Steam Deck", "Microsoft X-Box 360 pad x", "Wireless Controller"] {
+            assert!(!is_steam_pad(other), "{other}");
+        }
+    }
 
     #[test]
     fn controller_events() {
