@@ -1,6 +1,8 @@
 //! Admission of jobs that deckctl launches. T3's own scheduling stays under T3's control.
 pub mod t3;
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::config::{AgentsConfig, BatteryPolicy, Config};
@@ -139,9 +141,22 @@ pub fn deploy(machine: &Machine, config: &Config, key: &str, directory: &str, ar
         "--property=Nice=10".into(),
         "--".into(),
     ];
-    args.extend(argv.iter().cloned());
+    args.push(program(&directory, &argv[0])?);
+    args.extend(argv[1..].iter().cloned());
     machine.check(Cmd::new("systemd-run", args))?;
     Ok(unit)
+}
+
+/// systemd-run looks up `./task.sh` in its own directory, not in the job's.
+fn program(directory: &Path, name: &str) -> Result<String> {
+    if !name.contains('/') || name.starts_with('/') {
+        return Ok(name.to_string());
+    }
+    let path = directory.join(name);
+    match path.canonicalize() {
+        Ok(path) if path.is_file() => Ok(path.to_string_lossy().into_owned()),
+        _ => Err(Error::not_found(format!("{} is not a file", path.display()))),
+    }
 }
 
 #[cfg(test)]
@@ -162,6 +177,17 @@ mod tests {
         s.power.battery_percent = Metric::known(90.0, "%");
         s.memory.available = Metric::known(8000.0, "MiB");
         s
+    }
+
+    #[test]
+    fn a_relative_program_belongs_to_the_job_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("task.sh"), "").unwrap();
+        let found = program(dir.path(), "./task.sh").unwrap();
+        assert_eq!(found, dir.path().canonicalize().unwrap().join("task.sh").to_string_lossy());
+        assert!(program(dir.path(), "./missing").is_err());
+        assert_eq!(program(dir.path(), "git").unwrap(), "git");
+        assert_eq!(program(dir.path(), "/usr/bin/git").unwrap(), "/usr/bin/git");
     }
 
     #[test]

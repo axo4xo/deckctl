@@ -80,7 +80,7 @@ pub fn bootstrap(app: &App, binary: Option<std::path::PathBuf>, linger: bool) ->
         let verb = match (plan.applied, plan.already_installed) {
             (false, true) => "already installed, nothing to upload:",
             (false, false) => "would install",
-            (true, true) => "already up to date:",
+            (true, true) => "nothing to upload, active:",
             (true, false) => "installed",
         };
         let mut text = format!("{verb} {} as {name}:{}\n", plan.release, plan.binary);

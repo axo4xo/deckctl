@@ -16,7 +16,7 @@ t3 up --connect --no-lan              # prints a link, sign in on any device
 t3 environment name "Steam Deck"
 ```
 
-`deckctl t3 doctor` then checks the service, Connect, LAN access, and whether Git and the provider
+`deckctl t3 doctor` then checks the service, Connect, LAN access, and whether Git and a provider
 command run without a terminal. Set the environment to **Manual only** under Settings, Environments,
 Load balancing, so that ordinary threads do not land on a gaming handheld.
 

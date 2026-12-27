@@ -1,9 +1,13 @@
 //! Reads T3 Code through its documented CLI. Never touches its database.
+use std::net::IpAddr;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::platform::{Cmd, Machine};
 use crate::protocol::{Check, Outcome};
+
+const PROVIDERS: [&str; 2] = ["claude", "codex"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct T3Status {
@@ -63,15 +67,10 @@ pub fn doctor(machine: &Machine) -> Vec<Check> {
         (None, _) => Check::new("t3", Outcome::Warn, status.detail.clone()),
     }];
     if let Some(raw) = &status.raw {
-        let lan = raw.pointer("/lan/enabled").and_then(Value::as_bool);
-        checks.push(match lan {
-            Some(false) => Check::new("t3.lan", Outcome::Ok, "not reachable from the LAN"),
-            Some(true) => Check::new("t3.lan", Outcome::Warn, "LAN access is on").fix("t3 up --no-lan"),
-            None => Check::new("t3.lan", Outcome::Unknown, "t3 did not report LAN access"),
-        });
+        checks.push(lan(raw));
     }
     // A user service sees a much shorter PATH than a login shell, so test from there.
-    for tool in ["git", "claude"] {
+    let version = |tool: &str| {
         let args = [
             "--user",
             "--quiet",
@@ -82,18 +81,54 @@ pub fn doctor(machine: &Machine) -> Vec<Check> {
             tool,
             "--version",
         ];
-        checks.push(match machine.check(Cmd::new("systemd-run", args).timeout(20)) {
-            Ok(version) => Check::new(
-                &format!("t3.tool.{tool}"),
-                Outcome::Ok,
-                version.lines().next().unwrap_or_default().to_string(),
-            ),
-            Err(_) => Check::new(
-                &format!("t3.tool.{tool}"),
-                Outcome::Warn,
-                format!("{tool} does not run in a background service"),
-            ),
-        });
-    }
+        let text = machine.check(Cmd::new("systemd-run", args).timeout(20)).ok()?;
+        Some(text.lines().next().unwrap_or_default().to_string())
+    };
+    checks.push(match version("git") {
+        Some(git) => Check::new("t3.git", Outcome::Ok, git),
+        None => Check::new("t3.git", Outcome::Warn, "git does not run in a background service"),
+    });
+    let providers: Vec<String> =
+        PROVIDERS.iter().filter_map(|tool| Some(format!("{tool} {}", version(tool)?))).collect();
+    checks.push(if providers.is_empty() {
+        Check::new(
+            "t3.provider",
+            Outcome::Warn,
+            format!("none of {} runs in a background service", PROVIDERS.join(", ")),
+        )
+        .fix("install one in T3 under Settings, Providers")
+    } else {
+        Check::new("t3.provider", Outcome::Ok, providers.join(", "))
+    });
     checks
+}
+
+/// `T3CODE_HOST` wins over the LAN switch, so a loopback override closes the port either way.
+fn lan(raw: &Value) -> Check {
+    let host = raw.pointer("/lan/hostOverride").and_then(Value::as_str);
+    let loopback = host.is_some_and(|h| h == "localhost" || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()));
+    match (loopback, host, raw.pointer("/lan/enabled").and_then(Value::as_bool)) {
+        (true, ..) => Check::new("t3.lan", Outcome::Ok, "listens on this machine only"),
+        (_, Some(host), _) => Check::new("t3.lan", Outcome::Warn, format!("T3CODE_HOST opens {host}"))
+            .fix("set T3CODE_HOST=127.0.0.1 in ~/.t3/service.env"),
+        (_, None, Some(false)) => Check::new("t3.lan", Outcome::Ok, "not reachable from the LAN"),
+        (_, None, Some(true)) => Check::new("t3.lan", Outcome::Warn, "LAN access is on").fix("t3 up --no-lan"),
+        (_, None, None) => Check::new("t3.lan", Outcome::Unknown, "t3 did not report LAN access"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loopback_override_beats_the_lan_switch() {
+        let outcome = |lan_json: Value| lan(&serde_json::json!({ "lan": lan_json })).outcome;
+        let on = |host: Value| serde_json::json!({ "enabled": true, "hostOverride": host });
+        assert_eq!(outcome(on("127.0.0.1".into())), Outcome::Ok);
+        assert_eq!(outcome(on("0.0.0.0".into())), Outcome::Warn);
+        assert_eq!(outcome(on(Value::Null)), Outcome::Warn);
+        assert_eq!(outcome(serde_json::json!({ "enabled": false })), Outcome::Ok);
+        assert_eq!(outcome(serde_json::json!({})), Outcome::Unknown);
+    }
 }
