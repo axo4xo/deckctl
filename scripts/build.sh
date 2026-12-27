@@ -15,7 +15,9 @@ linux=x86_64-unknown-linux-gnu
 glibc=2.31 # keep in step with GLIBC in src/setup/bootstrap.rs
 
 rustup target add --toolchain stable $linux >/dev/null 2>&1
-cargo build --locked --release --target $mac
+# rustup's rust-objcopy cannot find its LLVM library on macOS, so strip with Apple's tool instead.
+CARGO_PROFILE_RELEASE_STRIP=none cargo build --locked --release --target $mac
+strip -x target/$mac/release/deckctl
 cargo zigbuild --locked --release --target $linux.$glibc
 
 for target in $mac $linux; do

@@ -23,7 +23,7 @@ check_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && [ "$1" -le 65535 ] || die "\"$1\
 install_gateway() {
   local key=${1:-}
   [[ $key =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ [A-Za-z0-9@._-]+)?$ ]] || die "pass the Deck's ssh-ed25519 public key in quotes"
-  command -v sudo visudo >/dev/null || die "sudo is needed for the restricted login"
+  command -v visudo >/dev/null || die "sudo is needed for the restricted login"
   [ -x "$proxy" ] || die "systemd-socket-proxyd is missing"
   local new; new=$(dirname "$0")/deckctl
   [ -f "$new" ] || die "put the Linux build of deckctl next to this script"
@@ -105,6 +105,8 @@ Requires=$unit.socket
 After=$unit.socket
 
 [Service]
+# "exec" makes a route that cannot start fail at the Deck instead of looking open.
+Type=exec
 ExecStart=$proxy $deck
 DynamicUser=yes
 NoNewPrivileges=yes
@@ -122,8 +124,9 @@ EOF
 }
 
 drop_policy() {
-  local new; new=$(mktemp)
-  awk -v section="[route.$1]" '/^\[/ { skip = ($0 == section) } !skip' "$policy" | cat -s >"$new"
+  local new kept; new=$(mktemp)
+  kept=$(awk -v section="[route.$1]" '/^\[/ { skip = ($0 == section) } !skip' "$policy" | cat -s)
+  printf '%s\n' "$kept" >"$new" # $() dropped trailing blank lines, so repeated runs do not add any
   install -m 644 "$new" "$policy" && rm -f "$new"
 }
 
