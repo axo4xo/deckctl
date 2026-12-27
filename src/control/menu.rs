@@ -293,16 +293,17 @@ pub fn summary(machine: &Machine, config: &Config) -> Summary {
     };
     for (name, server) in &config.server {
         let service = Service::new(machine, name, server);
+        let label = name[..1].to_uppercase() + &name[1..];
         if !service.is_active() {
-            summary.details.push(format!("{name}: stopped"));
+            summary.details.push(format!("{label}: stopped"));
             continue;
         }
         let line = match service.players() {
             Ok(players) => {
                 summary.players = Some(players.online);
-                format!("{name}: running, {} of {} players", players.online, players.max)
+                format!("{label}: running, {} of {} players", players.online, players.max)
             }
-            Err(_) => format!("{name}: running"),
+            Err(_) => format!("{label}: running"),
         };
         if summary.headline.is_empty() {
             summary.headline.clone_from(&line);

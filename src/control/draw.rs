@@ -6,10 +6,11 @@ use super::menu::{Menu, View, way_back};
 
 const WIDTH: usize = 62;
 const MARGIN: usize = 3;
-const BOLD: &str = "\x1b[1m";
-const SELECTED: &str = "\x1b[1;30;106m";
-const WARNING: &str = "\x1b[1;93m";
-const RESET: &str = "\x1b[0m";
+// Fixed colors, because terminal themes turn bold black into gray.
+const TEXT: &str = "\x1b[0;38;2;236;239;244;48;2;0;0;0m";
+const BOLD: &str = "\x1b[1;38;2;255;255;255m";
+const SELECTED: &str = "\x1b[1;38;2;0;0;0;48;2;120;200;255m";
+const WARNING: &str = "\x1b[1;38;2;255;200;80m";
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
@@ -109,7 +110,7 @@ pub fn frame(menu: &Menu, (columns, rows): (u16, u16), now: Instant) -> String {
     // Home and per-line clearing instead of a full clear, which would flicker.
     let mut out = String::from("\x1b[H");
     for (style, text) in &screen {
-        let _ = write!(out, "{RESET}{left}{style}{text}{RESET}\x1b[K\r\n");
+        let _ = write!(out, "{TEXT}{left}{style}{text}{TEXT}\x1b[K\r\n");
     }
     out + "\x1b[J"
 }

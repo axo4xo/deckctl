@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEventKind};
@@ -41,14 +42,21 @@ pub fn keyboard(sender: Sender<Message>) {
 /// Steam hides the built-in controller and offers a virtual Xbox pad, which can appear late.
 pub fn gamepads(machine: Machine, sender: Sender<Message>) {
     std::thread::spawn(move || {
-        let mut open = BTreeSet::new();
+        // Steam recreates its pads all the time and the kernel reuses their numbers,
+        // so a device counts as open only while its listener lives.
+        let open = Arc::new(Mutex::new(BTreeSet::new()));
         loop {
             for path in pads(&machine) {
-                let Ok(file) = File::open(&path) else { continue };
-                if open.insert(path) {
-                    let sender = sender.clone();
-                    std::thread::spawn(move || listen(file, &sender));
+                if open.lock().is_ok_and(|open| open.contains(&path)) {
+                    continue;
                 }
+                let Ok(file) = File::open(&path) else { continue };
+                let (sender, open) = (sender.clone(), open.clone());
+                let _ = open.lock().map(|mut open| open.insert(path.clone()));
+                std::thread::spawn(move || {
+                    listen(file, &sender);
+                    let _ = open.lock().map(|mut open| open.remove(&path));
+                });
             }
             std::thread::sleep(Duration::from_secs(1));
         }
