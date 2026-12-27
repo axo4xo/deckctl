@@ -1,0 +1,7 @@
+/target
+/dist
+# Private host information stays out of Git.
+/local
+config.toml
+!examples/config.toml
+.DS_Store

@@ -1,0 +1,43 @@
+[package]
+name = "deckctl"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Manage a Steam Deck as a handheld, Linux server, game target and agent host"
+publish = false
+
+[lib]
+name = "deckctl"
+path = "src/lib.rs"
+
+[[bin]]
+name = "deckctl"
+path = "src/main.rs"
+
+[features]
+default = ["history"]
+history = ["dep:rusqlite"]
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive", "env"] }
+clap_complete = "4.6.12"
+if-addrs = "0.16.0"
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+rusqlite = { version = "0.44.0", features = ["bundled"], optional = true }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+toml = "1.2.3"
+toml_edit = "0.25.22"
+
+[dev-dependencies]
+proptest = "1.12.0"
+tempfile = "3.27.0"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

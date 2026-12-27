@@ -1,0 +1,48 @@
+# Redacted sample. `deckctl init` and `deckctl connect` write the real one to
+# ~/.config/deckctl/config.toml. Keep that file out of Git.
+schema = 1
+default_host = "deck"
+
+[host.deck]
+ssh = "deck"      # SSH alias or user@host, already trusted in known_hosts
+gateway = "vps"   # SSH alias of the public gateway
+
+# Empty values mean "not configured". `deckctl wake setup` fills them in.
+[host.deck.wake]
+method = "auto"   # auto, ethernet, wifi or off
+mac = ""
+broadcast = ""
+network = ""      # home subnet, the sender refuses any other network
+router_mac = ""   # home router, tells networks with the same subnet apart
+relay_ssh = ""    # an awake machine on the home LAN, for wake while away
+timeout_seconds = 90
+
+# Adopt an existing user unit with `unit`, or let deckctl generate one from `argv`.
+[server.minecraft]
+kind = "minecraft-java"
+host = "deck"
+directory = "~/servers/minecraft"
+argv = ["./run.sh", "nogui"]
+tcp = [25565]
+udp = []
+public = false
+require_ac = true
+keep_awake = true
+
+[agents]
+environment = "Steam Deck"
+on_battery = "drain"
+warn_below_percent = 30
+
+[project.example]
+host = "deck"
+directory = "~/projects/example"
+build = ["cargo", "zigbuild", "--release", "--target", "x86_64-unknown-linux-gnu.2.31"]
+output = "dist/linux"
+launch = ["./game.x86_64"]
+
+[sync.music]
+host = "deck"
+local = "~/Music/Deck"
+remote = "~/Music"
+exclude = [".DS_Store"]
