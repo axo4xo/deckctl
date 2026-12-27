@@ -371,23 +371,23 @@ pub enum WakeCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ServerCommand {
-    Start {
-        name: String,
-    },
+    /// Start it and wait until it answers
+    Start { name: String },
+    /// Announce, save and stop
     Stop {
         name: String,
         #[arg(long, default_value_t = 30)]
         countdown: u64,
     },
+    /// Announce, save, stop and start again
     Restart {
         name: String,
         #[arg(long, default_value_t = 30)]
         countdown: u64,
     },
     /// All servers, or one
-    Status {
-        name: Option<String>,
-    },
+    Status { name: Option<String> },
+    /// Newest log lines
     Logs {
         name: String,
         #[arg(long, short)]
@@ -396,24 +396,15 @@ pub enum ServerCommand {
         lines: u32,
     },
     /// Memory, tick time and ping
-    Stats {
-        name: String,
-    },
-    Players {
-        name: String,
-    },
+    Stats { name: String },
+    /// Who is online
+    Players { name: String },
     /// Consistent backup while the server keeps running
-    Backup {
-        name: String,
-    },
-    Backups {
-        name: String,
-    },
+    Backup { name: String },
+    /// List the backups
+    Backups { name: String },
     /// Unpack a backup into a separate directory and check it
-    Restore {
-        name: String,
-        id: Option<String>,
-    },
+    Restore { name: String, id: Option<String> },
 }
 
 #[derive(Debug, Subcommand)]
@@ -532,12 +523,10 @@ pub enum SteamCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum SavesCommand {
-    Backup {
-        appid: u64,
-    },
-    List {
-        appid: u64,
-    },
+    /// Copy the current saves
+    Backup { appid: u64 },
+    /// Copies made so far
+    List { appid: u64 },
     /// Put an older copy back. The current saves are copied first
     Restore {
         appid: u64,

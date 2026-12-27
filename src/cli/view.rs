@@ -437,8 +437,8 @@ fn tick_lines(report: &str) -> Vec<String> {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
-pub fn megabytes(bytes: u64) -> String {
-    format!("{:.0} MB", bytes as f64 / 1e6)
+pub fn size(bytes: u64) -> String {
+    if bytes < 1_000_000 { format!("{} KB", bytes.div_ceil(1000)) } else { format!("{:.0} MB", bytes as f64 / 1e6) }
 }
 
 pub fn backups(backups: &[Backup]) -> String {
