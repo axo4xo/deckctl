@@ -15,7 +15,8 @@ what is missing. Nothing in the last list is claimed to work.
 | Telemetry | `status`, `watch`, sensors, session, games, inhibitors, running services |
 | Hosting | `host` adopts a running world and returns to `play` three times from the Mac, same JVM |
 | Unattended | 20 minutes dark with every SSH session closed: 21 of 21 public status probes answered, no suspend, the Deck's own timer restored the screen on time |
-| Speed | `play` over a new SSH connection 1.2 to 1.5 s, `headless` 2.6 s |
+| Local return | `deckctl play` started on the Deck three times with no SSH connection open, screen back after 1.1 s each time, same JVM |
+| Speed | `play` from the Mac over a new SSH connection 1.2 to 1.5 s, `headless` 2.6 s |
 | Sleep | holds appear and disappear with `headless` and `down`, `sleep` refuses while something holds the Deck |
 | Backup | `mc backup`, integrity check and a restored copy |
 | Development | `deploy`, `rev`, `rollback`, `watch`, `run`, `logs`, `stop`, `push`, `pull`, `sync`, `capture`, `benchmark`, `compare` with a small test program |
