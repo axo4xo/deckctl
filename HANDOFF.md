@@ -23,6 +23,7 @@ what is missing. Nothing in the last list is claimed to work.
 | Steam | "Deck Control" added once by `steam setup`, host flow with a cancelled and a completed countdown, timer path of "Test the way back" |
 | Steam library | `games`, `downloads`, `screenshots`, `proton prefix`, `saves backup` of three games, compared with the originals |
 | Gateway | Deck to a container gateway over the restricted key: open, renewed past the lease end, `hide`, `server stop`, `down`, gateway lost while open |
+| Containers | `docker` with `run`, `build`, `compose`, `logs -f`, Ctrl-C, exit codes, parallel calls and a cut connection, limits checked for containers and builds, a container unit adopted as a server |
 | Agents | T3 Code service on loopback with T3 Connect signed in, `work`, a background job that survived a closed SSH connection, a dark screen and `play`, `down` afterwards |
 
 ## Simulated
@@ -61,6 +62,7 @@ what is missing. Nothing in the last list is claimed to work.
 
 ## Known limits
 
+- `docker -v` cannot mount folders of the Mac. Build scripts that mount their checkout need another way.
 - The world's own configuration is not touched. If it runs without online authentication, a name can
   be claimed by anyone, so keep the whitelist and a login mod.
 - After a timed restore the screen is on, but the hold stays until `deckctl down`.

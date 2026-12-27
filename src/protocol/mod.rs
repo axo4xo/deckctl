@@ -91,6 +91,7 @@ pub enum Request {
     SaveBackups { appid: u64 },
     SaveRestore { appid: u64, id: String, accept_cloud: bool },
     Capture,
+    Containers,
 
     ReleasePrepare { release: Release },
     ReleaseActivate { release: Release, keep: usize },

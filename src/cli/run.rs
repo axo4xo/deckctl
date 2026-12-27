@@ -8,7 +8,7 @@ use serde_json::json;
 use super::app::{App, QUICK};
 use super::args::{Cli, Command, FanCommand, InternalCommand, Preset, RecoverCommand};
 use super::flow::{self, FOLLOW, act};
-use super::{dev, net, output, remote, setup, view, wake};
+use super::{dev, docker, net, output, remote, setup, view, wake};
 use crate::config::{Config, Editor};
 use crate::error::{Error, Result};
 use crate::modes::{Action, jobs, screen};
@@ -33,6 +33,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Doctor => return setup::doctor(&app),
         Command::Ssh { command } => return Err(ssh(&app, &command)),
+        Command::Docker { command } => docker::run(&app, &command)?,
         Command::Top { interval } => top(&app, interval)?,
         Command::Sensors => show_part(&app, |s| &s.sensors, view::sensors)?,
         Command::Battery => show_part(&app, |s| &s.power, view::battery)?,
@@ -131,6 +132,7 @@ fn show_part<T: serde::Serialize>(app: &App, part: fn(&Snapshot) -> &T, human: f
 /// Replaces this process, so only errors return.
 fn ssh(app: &App, command: &[String]) -> Error {
     let start = || -> Result<Error> {
+        app.refuse_dry_run()?;
         let (name, host) = app.host()?;
         if host.local {
             return Err(Error::usage(format!("you are already on {name}")));

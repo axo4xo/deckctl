@@ -73,6 +73,16 @@ pub enum Command {
         #[arg(last = true)]
         command: Vec<String>,
     },
+    /// Your docker command, running containers and builds on the Deck
+    ///
+    /// Everything after `docker` goes to the docker command on this machine, with Podman on the Deck
+    /// behind it. Folders in `-v` are folders on the Deck. `-p 8080:80` is open to the Deck's network,
+    /// `-p 127.0.0.1:8080:80` is not. Containers do not keep the Deck awake.
+    #[command(disable_help_flag = true)]
+    Docker {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
     /// Live overview
     Top {
         #[arg(long, default_value_t = 2)]

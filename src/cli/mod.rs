@@ -3,6 +3,7 @@ mod app;
 mod args;
 mod dev;
 mod dev_view;
+mod docker;
 mod flow;
 mod net;
 mod output;

@@ -46,7 +46,8 @@ fn user_manager(machine: &Machine) -> Check {
                     .check(machine.user_systemctl(["list-units", "--failed", "--plain", "--no-legend"]))
                     .unwrap_or_default();
                 let units: Vec<_> = failed.lines().filter_map(|l| l.split_whitespace().next()).collect();
-                Check::new("systemd.user", Outcome::Warn, format!("failed units: {}", units.join(", ")))
+                let look = format!("deckctl ssh -- systemctl --user status {}", units.join(" "));
+                Check::new("systemd.user", Outcome::Warn, format!("failed units: {}", units.join(", "))).fix(look)
             }
             other => Check::new("systemd.user", Outcome::Fail, format!("user manager is {other}")),
         },

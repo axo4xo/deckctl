@@ -29,6 +29,13 @@ Work through this list from the top. The first three need no Mac and no network.
 `deckctl status` lists every hold with its owner and reason. `deckctl down` releases deckctl's own.
 If Steam is set to "Suspend when plugged in: never", the Deck stays awake on AC without any hold.
 
+## "failed units" in doctor
+
+`deckctl ssh -- systemctl --user status <unit>` shows why. If nothing needs the unit any more, clear
+the mark with `deckctl ssh -- systemctl --user reset-failed <unit>`.
+`podman-user-wait-network-online.service` fails when a container unit lacks
+`DefaultDependencies=false`, see [daily use](daily-use.md#containers).
+
 ## A bad update
 
 `deckctl bootstrap --rollback` activates the previous release after a self-test. A damaged state file

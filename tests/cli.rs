@@ -142,6 +142,59 @@ fn init_is_repeatable_and_errors_have_stable_exit_codes() {
     assert_eq!(mac.run(&["nonsense"]).status.code(), Some(2));
 }
 
+/// Answers the request like a Deck with Podman and accepts the forwarded socket.
+const PODMAN: &str = r#"case "$*" in *"-O forward"*) echo "$*" >> "${requests%requests}forwards"; exit 0 ;; esac
+read -r line; echo "$line" >> $requests; echo '{"frame":"done","data":"/run/user/1000/podman/podman.sock"}'"#;
+
+fn fake_docker(mac: &Mac) {
+    let script =
+        "#!/bin/bash\necho \"$DOCKER_HOST|$DOCKER_BUILDKIT|$DOCKER_CONTEXT\"\nprintf '%s\\n' \"$@\"\nexit 42\n";
+    std::fs::write(mac.path("bin/docker"), script).unwrap();
+    std::fs::set_permissions(mac.path("bin/docker"), PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn docker_gets_its_arguments_untouched_and_keeps_its_exit_code() {
+    let mac = Mac::new(PODMAN);
+    fake_docker(&mac);
+    let output = mac.run(&["docker", "run", "--rm", "-e", "A=b c", "alpine", "sh", "-c", "echo $HOME; exit", "--help"]);
+    assert_eq!(output.status.code(), Some(42), "{}", stderr(&output));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut lines = text.lines();
+    let socket = mac.path(".local/state/deckctl/ssh/docker-deck.sock");
+    assert_eq!(lines.next().unwrap(), format!("unix://{}|0|", socket.display()));
+    let args: Vec<_> = lines.collect();
+    assert_eq!(args, ["run", "--rm", "-e", "A=b c", "alpine", "sh", "-c", "echo $HOME; exit", "--help"]);
+    let forward = std::fs::read_to_string(mac.path("forwards")).unwrap();
+    assert!(
+        forward.contains(&format!("-L {}:/run/user/1000/podman/podman.sock -- deck", socket.display())),
+        "{forward}"
+    );
+}
+
+#[test]
+fn docker_never_falls_back_to_another_engine() {
+    for ssh in [ASLEEP, "read -r line; echo '{\"frame\":\"done\",\"data\":\"/run/x; id\"}'"] {
+        let mac = Mac::new(ssh);
+        fake_docker(&mac);
+        let output = mac.run(&["docker", "rm", "-f", "web"]);
+        assert!(output.stdout.is_empty() && !output.status.success(), "{output:?}");
+    }
+    let mac = Mac::new(PODMAN);
+    fake_docker(&mac);
+    for args in [&["--dry-run", "docker", "rm", "-f", "web"][..], &["--dry-run", "ssh", "--", "true"]] {
+        assert_eq!(mac.run(args).status.code(), Some(2));
+    }
+    assert!(mac.requests().is_empty());
+}
+
+#[test]
+fn docker_missing_on_the_mac_is_explained() {
+    let output = Mac::new(PODMAN).run(&["docker", "ps"]);
+    assert_eq!(output.status.code(), Some(7));
+    assert!(stderr(&output).contains("brew install docker"));
+}
+
 #[test]
 fn completions_know_the_commands() {
     let output = Mac::new(ASLEEP).run(&["completions", "zsh"]);

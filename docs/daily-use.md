@@ -79,6 +79,52 @@ Frame times come from MangoHud or from the game's own `frame_log`. Without them 
 number. Gaming Mode only shows windows that Steam started, so add a project once with
 `deckctl steam add mygame`, or run it `--in offscreen` to measure without the screen.
 
+## Containers
+
+`deckctl docker` runs the docker command of your Mac against Podman on the Deck. Docker Desktop does
+not need to run, only its command line tools must be installed.
+
+```sh
+deckctl docker ps
+deckctl docker run --rm -it debian:12 bash
+deckctl docker build -t mytool .      # the folder comes from the Mac, the build runs on x86-64
+deckctl docker compose up -d
+```
+
+- `-v ./folder:/data` names a folder on the Deck. A folder of the Mac cannot be mounted, use
+  `deckctl push`, `docker cp` or a build instead.
+- `-p 8080:80` opens the port to every network of the Deck. `-p 127.0.0.1:8080:80` keeps it private.
+- All containers and builds together get a low CPU weight and at most half of the memory, so that
+  games and servers keep running smoothly.
+- Podman has no BuildKit, so builds use the classic builder and docker prints a deprecation note.
+  `--secret` and `--ssh` need `DOCKER_BUILDKIT=1 deckctl docker build --load`, which runs BuildKit in
+  a container of its own.
+- Containers do not keep the Deck awake and do not start by themselves after a reboot.
+
+For a container that should behave like a server, describe it on the Deck in
+`~/.config/containers/systemd/web.container` and let deckctl adopt the unit:
+
+```ini
+[Quadlet]
+# SteamOS never reaches the network target that Podman waits for, every start would lose 90 seconds.
+DefaultDependencies=false
+
+[Container]
+Image=docker.io/library/nginx:stable
+PublishPort=127.0.0.1:8080:80
+```
+
+```toml
+[server.web]
+kind = "command"
+host = "deck"
+unit = "web.service"
+tcp = [8080]
+```
+
+After `deckctl bootstrap`, `deckctl server start web`, `stop`, `logs` and `deckctl host web` work as
+for every other server. These containers run with normal priority.
+
 ## Steam
 
 `games`, `launch <appid>`, `stop <appid>`, `downloads`, `screenshots`, `proton prefix <appid>`,

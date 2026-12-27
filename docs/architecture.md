@@ -25,6 +25,7 @@ cli -> transport (OpenSSH) ------> deckctl internal rpc -> ops -> power, modes, 
 | `services` | systemd units, readiness, Minecraft protocol and RCON, backups |
 | `gateway` | leases for public routes, both the client and the gateway side |
 | `wake` | packet, sender, relay, adapter setup, supervised trials |
+| `containers` | Podman socket and shared limits behind `deckctl docker` |
 | `agents` | admission and limits of background jobs, T3 status |
 | `files`, `deploy`, `history` | transfers, releases, runs, benchmarks, SQLite history |
 | `steam`, `control` | libraries, launch, shortcuts, saves, the controller menu |

@@ -184,7 +184,8 @@ fn recovery_leaves_a_running_backup_alone() {
 fn work_is_refused_without_t3_and_leaves_nothing_behind() {
     let deck = FakeDeck::new();
     let machine = deck.machine();
-    let config = Config::parse("schema = 1\n[host.deck]\nlocal = true\n[agents]\nenvironment = \"Steam Deck\"\n").unwrap();
+    let config =
+        Config::parse("schema = 1\n[host.deck]\nlocal = true\n[agents]\nenvironment = \"Steam Deck\"\n").unwrap();
     assert!(actions::perform(&machine, &config, &Action::Work, &mut |_| {}).is_err());
     assert_eq!((agents::admission(&machine), deck.holds()), (Admission::Disabled, 0));
     assert!(deck.panel_is_on());

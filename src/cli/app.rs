@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use super::args::Global;
 use super::output;
 use crate::config::{Config, HostConfig};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::paths;
 use crate::protocol::{Envelope, Request};
 use crate::transport::{self, Transport};
@@ -56,6 +56,14 @@ impl App {
         transport::call_as(transport, &envelope, Duration::from_secs(timeout), &mut |event| {
             output::event(&event);
         })
+    }
+
+    /// For commands that hand over to another program, which knows nothing of a preview.
+    pub fn refuse_dry_run(&self) -> Result<()> {
+        if self.global.dry_run {
+            return Err(Error::usage("this command has no dry run, nothing was changed"));
+        }
+        Ok(())
     }
 
     /// Only for text without a structure of its own.

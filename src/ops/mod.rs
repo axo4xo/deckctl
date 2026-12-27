@@ -16,7 +16,7 @@ use crate::power::{display, sleep};
 use crate::protocol::{Envelope, Event, Frame, Hello, Overview, PROTOCOL, Request, ServerStats};
 use crate::services::{Service, backup};
 use crate::transport::OnEvent;
-use crate::{agents, control, deploy, gateway, steam, telemetry, wake};
+use crate::{agents, containers, control, deploy, gateway, steam, telemetry, wake};
 
 pub struct Context {
     pub machine: Machine,
@@ -96,6 +96,7 @@ pub fn handle(context: &Context, envelope: &Envelope, on_event: OnEvent) -> Resu
             json(steam::saves::restore(machine, *appid, id, *accept_cloud)?)
         }
         Request::Capture => json(display::capture(machine)?),
+        Request::Containers => json(containers::open(machine)?),
         Request::ReleasePrepare { release } => json(deploy::release::prepare(machine, release)?),
         Request::ReleaseActivate { release, keep } => json(deploy::release::activate(machine, release, *keep)?),
         Request::ReleaseRollback { project } => json(deploy::release::rollback(machine, project)?),
@@ -127,6 +128,7 @@ fn supports_dry_run(request: &Request) -> bool {
             | Request::SaveBackup { .. }
             | Request::SaveRestore { .. }
             | Request::Capture
+            | Request::Containers
             | Request::ReleasePrepare { .. }
             | Request::ReleaseActivate { .. }
             | Request::ReleaseRollback { .. }

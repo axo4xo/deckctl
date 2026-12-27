@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -52,7 +53,7 @@ impl Ssh {
     }
 
     /// Uses exactly one key, for hosts that only accept a restricted command from it.
-    pub fn with_identity(target: &str, key: &std::path::Path) -> Result<Self> {
+    pub fn with_identity(target: &str, key: &Path) -> Result<Self> {
         let mut ssh = Self::fresh(target)?;
         ssh.option("IdentitiesOnly=yes");
         ssh.option(&format!("IdentityFile={}", key.display()));
@@ -84,6 +85,21 @@ impl Ssh {
             return Err(classify(&self.target, &output.stderr));
         }
         Ok(output)
+    }
+
+    /// Shows a Unix socket of the host as `local`, for as long as the shared connection lives.
+    pub fn forward(&self, local: &Path, remote: &str) -> Result<()> {
+        if !is_safe_remote_path(remote) {
+            return Err(Error::protocol(format!("\"{remote}\" is not a socket path")));
+        }
+        let mut args = self.options.clone();
+        args.extend(["-O", "forward", "-L"].map(String::from));
+        args.extend([format!("{}:{remote}", local.display()), "--".into(), self.target.clone()]);
+        let output = self.run(&Cmd::new("ssh", args).timeout(20))?;
+        if output.ok() {
+            return Ok(());
+        }
+        Err(Error::command(format!("cannot forward {remote}: {}", last_line(&output.stderr))))
     }
 
     /// Runs a script that ships with this binary. Arguments are validated words.
