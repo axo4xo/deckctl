@@ -116,8 +116,13 @@ fn overview(context: &Context) -> Overview {
 
 fn server_stats(service: &Service) -> ServerStats {
     let state = service.state();
-    if state.active != "active" || service.require_minecraft().is_err() {
-        return ServerStats { state, ping: None, ticks: None, player_list: None, problem: None };
+    let problem = match service.require_minecraft() {
+        Err(error) => Some(error.message),
+        Ok(()) if state.active != "active" => Some(format!("{} is not running", service.name)),
+        Ok(()) => None,
+    };
+    if problem.is_some() {
+        return ServerStats { state, ping: None, ticks: None, player_list: None, problem };
     }
     let ping = service.ping();
     ServerStats {

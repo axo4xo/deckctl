@@ -1,0 +1,188 @@
+//! A Deck made of a captured sysfs tree plus a tiny systemd, logind and gamescope.
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use deckctl::config::Config;
+use deckctl::error::{Error, Result};
+use deckctl::platform::{Cmd, Machine, Output, Runner};
+
+pub const WORLD: &str = "world.service";
+const PANEL: &str = "sys/class/drm/card0-eDP-1";
+
+struct Unit {
+    pid: u32,
+    /// Reason of the inhibitor this unit holds, if any.
+    why: Option<String>,
+}
+
+pub struct FakeDeck {
+    root: PathBuf,
+    units: Mutex<BTreeMap<String, Unit>>,
+    calls: Mutex<Vec<String>>,
+    pids: AtomicU32,
+    pub display_broken: AtomicBool,
+    _temp: tempfile::TempDir,
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_type().unwrap().is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(from).unwrap(), to).unwrap();
+        } else if from.is_dir() {
+            copy(&from, &to);
+        } else {
+            std::fs::copy(from, to).unwrap();
+        }
+    }
+}
+
+impl FakeDeck {
+    pub fn new() -> Arc<Self> {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/galileo"), &root);
+        let deck = Self {
+            root,
+            units: Mutex::default(),
+            calls: Mutex::default(),
+            pids: AtomicU32::new(100),
+            display_broken: AtomicBool::new(false),
+            _temp: temp,
+        };
+        deck.set_panel(true);
+        Arc::new(deck)
+    }
+
+    pub fn machine(self: &Arc<Self>) -> Machine {
+        Machine::fixture(&self.root, &self.root.join("state"), self.clone())
+    }
+
+    pub fn write(&self, path: &str, text: &str) {
+        let path = self.root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    pub fn remove(&self, path: &str) {
+        let path = self.root.join(path);
+        if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }.unwrap();
+    }
+
+    pub fn set_panel(&self, lit: bool) {
+        self.write(&format!("{PANEL}/dpms"), if lit { "On\n" } else { "Off\n" });
+        self.write(&format!("{PANEL}/enabled"), if lit { "enabled\n" } else { "disabled\n" });
+    }
+
+    pub fn panel_is_on(&self) -> bool {
+        std::fs::read_to_string(self.root.join(PANEL).join("dpms")).unwrap().trim() == "On"
+    }
+
+    pub fn start(&self, unit: &str) -> u32 {
+        let mut units = self.units.lock().unwrap();
+        let fresh = || Unit { pid: self.pids.fetch_add(1, Ordering::Relaxed), why: None };
+        units.entry(unit.into()).or_insert_with(fresh).pid
+    }
+
+    pub fn pid(&self, unit: &str) -> Option<u32> {
+        self.units.lock().unwrap().get(unit).map(|u| u.pid)
+    }
+
+    pub fn holds(&self) -> usize {
+        self.units.lock().unwrap().values().filter(|u| u.why.is_some()).count()
+    }
+
+    pub fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn systemctl(&self, args: &[String]) -> Output {
+        let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
+        let unit = words.last().copied().unwrap_or_default();
+        match words[0] {
+            "is-active" if self.pid(unit).is_none() => Output { code: Some(3), ..Output::default() },
+            "start" => {
+                self.start(unit);
+                ok("")
+            }
+            "stop" => {
+                let prefix = unit.strip_suffix('*');
+                self.units.lock().unwrap().retain(|name, _| match prefix {
+                    Some(prefix) => !name.starts_with(prefix),
+                    None => name != unit,
+                });
+                ok("")
+            }
+            "show" => match self.pid(unit) {
+                Some(pid) => ok(&format!("ActiveState=active\nMainPID={pid}\nNRestarts=0\nMemoryCurrent=1048576\n")),
+                None => ok("ActiveState=inactive\nMainPID=0\n"),
+            },
+            "list-units" => {
+                let units = self.units.lock().unwrap();
+                ok(&units.keys().map(|name| format!("{name} loaded active running\n")).collect::<String>())
+            }
+            _ => ok(""),
+        }
+    }
+
+    fn systemd_run(&self, args: &[String]) -> Output {
+        let value = |key: &str| args.iter().find_map(|a| a.strip_prefix(key));
+        let mut name = value("--unit=").unwrap_or("transient.service").to_string();
+        if value("--on-active=").is_some() {
+            name = format!("{name}.timer");
+        }
+        self.start(&name);
+        self.units.lock().unwrap().get_mut(&name).unwrap().why = value("--why=").map(String::from);
+        ok("")
+    }
+
+    fn inhibitors(&self) -> Output {
+        let units = self.units.lock().unwrap();
+        let rows: Vec<_> = units
+            .values()
+            .filter_map(|u| Some(serde_json::json!(["sleep:idle", "deckctl", u.why.as_ref()?, "block", 1000, u.pid])))
+            .collect();
+        ok(&serde_json::json!({ "type": "a(ssssuu)", "data": [rows] }).to_string())
+    }
+}
+
+fn ok(stdout: &str) -> Output {
+    Output { code: Some(0), stdout: stdout.into(), stderr: String::new() }
+}
+
+impl Runner for FakeDeck {
+    fn run(&self, cmd: &Cmd) -> Result<Output> {
+        self.calls.lock().unwrap().push(cmd.line());
+        Ok(match cmd.program.as_str() {
+            "gamescopectl" => {
+                assert_eq!(cmd.args.len(), 2, "reading a sleep convar switches the panel on");
+                if self.display_broken.load(Ordering::Relaxed) {
+                    return Err(Error::command("gamescopectl failed: no compositor"));
+                }
+                if cmd.args[0] == "drm_sleep_internal_screen" {
+                    self.set_panel(cmd.args[1] == "0");
+                }
+                ok("")
+            }
+            "systemctl" => self.systemctl(&cmd.args),
+            "systemd-run" => self.systemd_run(&cmd.args),
+            "busctl" => self.inhibitors(),
+            "df" => ok("Mounted on Type 1B-blocks Avail\n/home ext4 494384795648 210453397504\n"),
+            "ip" => ok("2: wlan0    inet 192.0.2.10/24 brd 192.0.2.255 scope global wlan0\n"),
+            other => return Err(Error::unsupported(format!("{other} is not installed"))),
+        })
+    }
+}
+
+/// One adopted world and one service that deckctl generates itself.
+pub fn config() -> Config {
+    Config::parse(&format!(
+        "schema = 1\n[host.deck]\nlocal = true\n\
+         [server.world]\nkind = \"command\"\nhost = \"deck\"\nunit = \"{WORLD}\"\n\
+         [server.other]\nkind = \"command\"\nhost = \"deck\"\nunit = \"other.service\"\n"
+    ))
+    .unwrap()
+}

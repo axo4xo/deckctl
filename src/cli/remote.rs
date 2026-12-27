@@ -75,9 +75,7 @@ pub fn server(app: &App, command: ServerCommand) -> Result<()> {
         }
         ServerCommand::Players { name } => {
             let stats: ServerStats = app.call(Request::ServerStats { server: name.clone() }, QUICK)?;
-            let ping = stats
-                .ping
-                .ok_or_else(|| Error::unsupported(stats.problem.unwrap_or(format!("{name} is not running"))))?;
+            let ping = stats.ping.ok_or_else(|| Error::unsupported(stats.problem.unwrap_or("no answer".into())))?;
             app.show(&json!({ "players": ping.players, "list": stats.player_list }), |_| {
                 format!("{}\n", stats.player_list.clone().unwrap_or(format!("{} online", ping.players.online)))
             });

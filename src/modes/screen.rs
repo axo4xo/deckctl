@@ -37,7 +37,8 @@ pub fn darken(machine: &Machine, session: SessionKind, generation: u64) -> Resul
     display::verify(machine, false, STABLE, SETTLE)
 }
 
-/// Always wins: bumps the generation first, so older timers and jobs become harmless.
+/// Always wins: bumps the generation first, so older jobs cannot darken the screen again.
+/// The old timer is only cancelled once the screen is really on.
 pub fn light(machine: &Machine) -> Result<Session> {
     let previous = state::update(machine, |s| {
         let previous = s.clone();
@@ -50,6 +51,12 @@ pub fn light(machine: &Machine) -> Result<Session> {
     let session = telemetry::gather(machine).session;
     display::set(machine, display::backend(session)?, true)?;
     display::verify(machine, true, Duration::from_millis(500), SETTLE)?;
+    if let Some(brightness) = previous.original_brightness {
+        display::restore_brightness(machine, brightness);
+    }
+    if previous.dark {
+        disarm_restore(machine, previous.generation);
+    }
     Ok(previous)
 }
 
@@ -83,13 +90,15 @@ pub fn disarm_restore(machine: &Machine, generation: u64) {
     let _ = machine.run(machine.user_systemctl(["stop", &timer]));
 }
 
-/// What the timer runs. Does nothing when a later request already took over.
+/// What the timer runs. A newer dark session is left alone. If the screen should already be on
+/// but is not, an earlier attempt failed, and this one repeats it.
 pub fn timed_restore(machine: &Machine, generation: u64) -> Result<bool> {
     let current = state::load(machine);
-    if current.generation != generation || !current.dark {
-        return Ok(false);
+    let due = if current.dark { current.generation == generation } else { !display::is_lit(machine) };
+    if due {
+        light(machine)?;
     }
-    light(machine).map(|_| true)
+    Ok(due)
 }
 
 pub fn helper() -> Result<String> {

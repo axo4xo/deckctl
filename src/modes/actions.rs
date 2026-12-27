@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::screen;
 use super::state::{self, Intent, ResourceKind};
-use crate::config::Config;
+use crate::config::{Config, ServerKind};
 use crate::error::{Error, Kind, Result};
 use crate::platform::{Cmd, Machine};
 use crate::power::{display, gesture, guard, holds};
@@ -301,7 +301,10 @@ impl Run<'_> {
             self.info(format!("warning players, stopping in {countdown} s"));
             service.countdown(countdown)?;
         }
-        self.info(format!("saving and stopping {name}"));
+        self.info(match self.config.server(name)?.kind {
+            ServerKind::MinecraftJava => format!("saving and stopping {name}"),
+            ServerKind::Command => format!("stopping {name}"),
+        });
         service.stop()?;
         state::update(self.machine, |s| s.forget(ResourceKind::Service, name))?;
         Ok(json!({ "server": name, "stopped": true }))
@@ -323,6 +326,10 @@ impl Run<'_> {
         }
         for resource in session.resources.iter().filter(|r| r.kind == ResourceKind::Service) {
             if resource.reused && !include_reused {
+                if self.config.server(&resource.name).is_ok_and(|c| c.kind == ServerKind::MinecraftJava) {
+                    // It may lose power soon or freeze in a suspend, so at least its world is on disk.
+                    let _ = self.service(&resource.name)?.rcon("save-all flush");
+                }
                 self.info(format!("{} ran before this session, leaving it running", resource.name));
                 kept.push(resource.name.clone());
             } else {

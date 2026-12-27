@@ -414,10 +414,19 @@ pub fn server_stats(stats: &ServerStats) -> String {
     if let Some(problem) = &stats.problem {
         row(&mut out, "problem", problem);
     }
-    for line in stats.ticks.iter().flat_map(|t| t.lines()) {
+    for line in stats.ticks.iter().flat_map(|t| tick_lines(t)) {
         row(&mut out, "ticks", line);
     }
     out
+}
+
+/// RCON joins the separate chat lines of `tick query` without a break.
+fn tick_lines(report: &str) -> Vec<String> {
+    let mut text = report.to_string();
+    for start in ["Target tick rate", "Average time per tick", "Percentiles"] {
+        text = text.replace(start, &format!("\n{start}"));
+    }
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
 fn megabytes(bytes: u64) -> String {
@@ -512,7 +521,7 @@ pub fn downloads(games: &[App]) -> String {
                     g.appid.to_string(),
                     g.name.clone(),
                     format!("{} of {}", megabytes(g.downloaded_bytes), megabytes(g.to_download_bytes)),
-                    if g.downloading { "active".into() } else { "waiting".into() },
+                    if g.downloading { "active".into() } else { "update pending".into() },
                 ]
             })
             .collect::<Vec<_>>(),

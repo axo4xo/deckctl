@@ -70,15 +70,18 @@ pub fn mismatched(machine: &Machine, lit: bool) -> Vec<String> {
         .collect()
 }
 
+/// One visible output is enough, because docks turn the other one off.
+pub fn is_lit(machine: &Machine) -> bool {
+    telemetry::displays(machine).iter().any(|d| d.connected == Tri::Yes && d.lit == Tri::Yes)
+}
+
 /// Waits until every connected output has held the wanted state for `stable`.
-/// When lighting up, one visible output is enough, because docks turn the other one off.
 pub fn verify(machine: &Machine, lit: bool, stable: Duration, timeout: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;
     let mut good_since: Option<Instant> = None;
     loop {
         let wrong = mismatched(machine, lit);
-        let connected = telemetry::displays(machine).iter().filter(|d| d.connected == Tri::Yes).count();
-        let good = if lit { connected > wrong.len() } else { wrong.is_empty() };
+        let good = if lit { is_lit(machine) } else { wrong.is_empty() };
         match (good, good_since) {
             (true, Some(since)) if since.elapsed() >= stable => return Ok(()),
             (true, None) => good_since = Some(Instant::now()),
@@ -106,9 +109,13 @@ pub fn brightness(machine: &Machine) -> Option<(u64, u64)> {
     Some((read("brightness")?, read("max_brightness")?))
 }
 
-/// Only for recovery: a lit panel at almost zero brightness still looks dead.
-pub fn ensure_visible_brightness(machine: &Machine) -> bool {
+/// A lit panel at almost zero brightness still looks dead, so the result is never below 5 %.
+pub fn restore_brightness(machine: &Machine, wanted: u64) -> bool {
     let (Some((now, max)), Some(dir)) = (brightness(machine), backlight(machine)) else { return false };
-    let floor = max / 20;
-    now < floor && std::fs::write(dir.join("brightness"), floor.to_string()).is_ok()
+    let target = if wanted < max / 100 { max / 20 } else { wanted };
+    now != target && std::fs::write(dir.join("brightness"), target.to_string()).is_ok()
+}
+
+pub fn ensure_visible_brightness(machine: &Machine) -> bool {
+    brightness(machine).is_some_and(|(now, max)| now < max / 100 && restore_brightness(machine, now))
 }
