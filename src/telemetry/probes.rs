@@ -94,7 +94,7 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 /// Looks at running compositors, so it works from an SSH session too.
-fn session(machine: &Machine) -> SessionKind {
+pub fn session(machine: &Machine) -> SessionKind {
     let mut seen_any = false;
     for dir in machine.list("/proc") {
         let Some(comm) = read_trimmed(&dir.join("comm")) else { continue };

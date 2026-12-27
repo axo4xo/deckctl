@@ -1,6 +1,7 @@
 //! Reads Steam's own files and starts games through Steam's URL handler. Never writes to them.
 pub mod saves;
 mod shortcuts;
+pub mod suspend;
 mod vdf;
 
 use std::path::PathBuf;
@@ -98,7 +99,18 @@ fn installed(machine: &Machine, appid: u64) -> Result<App> {
 
 /// Hands a URL to the running Steam client. Never starts a second one.
 pub fn open(machine: &Machine, url: &str) -> Result<()> {
-    machine.check(Cmd::new("systemd-run", ["--user", "--quiet", "--collect", "steam", "-ifrunning", url])).map(drop)
+    hand_over(machine, "steam", url)
+}
+
+/// What a long press of the power button opens. Steam ignores this URL from its usual start script,
+/// so this calls the same program as SteamOS's own button service.
+pub fn power_menu(machine: &Machine) -> Result<()> {
+    let program = machine.home.join(".steam/root/ubuntu12_32/steam");
+    hand_over(machine, &program.to_string_lossy(), "steam://longpowerpress")
+}
+
+fn hand_over(machine: &Machine, program: &str, url: &str) -> Result<()> {
+    machine.check(Cmd::new("systemd-run", ["--user", "--quiet", "--collect", program, "-ifrunning", url])).map(drop)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

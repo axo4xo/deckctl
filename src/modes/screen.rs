@@ -51,7 +51,13 @@ pub fn darken(machine: &Machine, session: SessionKind, generation: u64) -> Resul
         }
         display::set(machine, backend, false)?;
     }
-    display::verify(machine, false, STABLE, SETTLE)
+    display::verify(machine, false, STABLE, SETTLE).map_err(|error| {
+        if state::load(machine).generation == generation {
+            error
+        } else {
+            Error::refused("somebody has already brought the screen back")
+        }
+    })
 }
 
 /// Always wins: bumps the generation first, so older jobs cannot darken the screen again.
@@ -70,7 +76,7 @@ pub fn light(machine: &Machine) -> Result<Session> {
         state::load(machine)
     });
     let _lock = state::lock(machine, "display");
-    let session = telemetry::gather(machine).session;
+    let session = telemetry::session(machine);
     display::set(machine, display::backend(session)?, true)?;
     display::verify(machine, true, Duration::from_millis(500), SETTLE)?;
     if let Some(brightness) = previous.original_brightness {

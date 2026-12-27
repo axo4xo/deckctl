@@ -350,7 +350,7 @@ pub enum DisplayCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum RecoverCommand {
-    /// Go dark for 30 seconds and prove the button gesture
+    /// Go dark for 30 seconds and prove that a button brings the screen back
     Test,
 }
 

@@ -16,6 +16,8 @@ what is missing. Nothing in the last list is claimed to work.
 | Hosting | `host` adopts a running world and returns to `play` three times from the Mac, same JVM |
 | Unattended | 20 minutes dark with every SSH session closed: 21 of 21 public status probes answered, no suspend, the Deck's own timer restored the screen on time |
 | Local return | `deckctl play` started on the Deck three times with no SSH connection open, screen back after 1.1 s each time, same JVM |
+| Power button | SteamOS's button service pauses with the first hold and returns with `play`, `down` and right after a killed guard, Steam's power menu opens |
+| Stuck Steam | a refused suspend reproduced on the Deck, found by `doctor`, repaired by `play` in 10.6 s, same JVM |
 | Speed | `play` from the Mac over a new SSH connection 1.2 to 1.5 s, `headless` 2.6 s |
 | Sleep | holds appear and disappear with `headless` and `down`, `sleep` refuses while something holds the Deck |
 | Backup | `mc backup`, integrity check and a restored copy |
@@ -31,6 +33,7 @@ what is missing. Nothing in the last list is claimed to work.
 - Failed display switch, display that stays dark, full disk, broken state file, reboot while dark.
 - A stale timer cannot darken a recovered screen, duplicate requests run once.
 - Battery at 12 percent saves and stops, a dock change, both volume buttons, a lost guard.
+- The power button switches the screen and nothing else, a stuck Steam with a running game is only reported.
 - Wake: packet bytes, interface choice, foreign network, host key error sends nothing, an
   unreachable Deck never opens a public route.
 - KDE Plasma: display and brightness commands, session switch.
@@ -43,8 +46,8 @@ what is missing. Nothing in the last list is claimed to work.
 
 ## Needs a person at the Deck
 
-1. `deckctl recover test`: press Volume Up and Down for two seconds. Until this succeeded once, every
-   dark session ends after 20 minutes on purpose.
+1. Press the power button once while the screen is dark, or run `deckctl recover test`. Until a button
+   has brought the screen back once, every dark session ends after 20 minutes on purpose.
 2. `deckctl sleep`, then the power button. An earlier suspend of this Deck hung in the kernel, so the
    first try should not happen while friends play.
 3. `deckctl wake setup`, then `deckctl wake test --i-can-press-the-button`. No wake has been tried. Wake over Wi-Fi
@@ -66,6 +69,10 @@ what is missing. Nothing in the last list is claimed to work.
 - The world's own configuration is not touched. If it runs without online authentication, a name can
   be claimed by anyone, so keep the whitelist and a login mod.
 - After a timed restore the screen is on, but the hold stays until `deckctl down`.
+- "Sleep" in Steam's power menu still leads to a black Steam while something holds the Deck awake. The
+  power button, `play` and `recover` repair it.
+- `bootstrap` does not replace a guard that is already running. The new one starts with the next session
+  after `deckctl down`.
 - FPS appears only when a game reports frames (MangoHud log). Otherwise it is shown as unknown.
 - T3 schedules its own threads. deckctl only limits jobs it started itself.
 - No license file yet.

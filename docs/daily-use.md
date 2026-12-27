@@ -8,7 +8,8 @@ picks another machine, `--detach` returns as soon as the Deck has accepted a job
 | You want to | Command |
 | --- | --- |
 | let friends play while the Deck lies dark on the desk | `deckctl host` (add `--wake` if it sleeps) |
-| play on the Deck meanwhile | `deckctl play`, or the button gesture |
+| play on the Deck meanwhile | press the power button, or `deckctl play` |
+| only switch the screen off again | press the power button |
 | use the desktop meanwhile | `deckctl desktop` |
 | only keep it awake and dark | `deckctl headless` |
 | let agents work | `deckctl work` |

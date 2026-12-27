@@ -1,18 +1,21 @@
 # Recovery
 
-Work through this list from the top. The first three need no Mac and no network.
+Work through this list from the top. The first four need no Mac and no network.
 
-1. **Hold Volume Up and Volume Down together for two seconds.** Works while a session is active, in
-   Gaming Mode and on the desktop. Servers and jobs keep running.
-2. **Wait.** Until `deckctl recover test` has proven the gesture once, every dark session ends by
-   itself after 20 minutes. During the switch itself the limit is 45 seconds. The Deck stays awake,
+1. **Press the power button.** Works while something keeps the Deck awake. Servers and jobs keep
+   running, and so does the hold. The next press switches the screen off again. A long press opens
+   Steam's power menu.
+2. **Hold Volume Up and Volume Down together for two seconds.** Also works in every session, and ends
+   the headless hold as well.
+3. **Wait.** Until a button has brought the screen back once, every dark session ends by itself after
+   20 minutes. During the switch itself the limit is 45 seconds. The Deck stays awake,
    only the screen comes back.
-3. **Hold the power button for ten seconds** as the last resort. This is a hard power-off, the world
+4. **Hold the power button for ten seconds** as the last resort. This is a hard power-off, the world
    loses what it had not saved yet.
-4. From the Mac: `deckctl play`, or `deckctl recover` if that fails. `recover` ignores config, saved
+5. From the Mac: `deckctl play`, or `deckctl recover` if that fails. `recover` ignores config, saved
    state, a full disk and running jobs. It stops deckctl's own transitions (a running backup or
    benchmark continues), switches the screen on and raises a brightness that is almost zero.
-5. If `deckctl` itself is broken: `deckctl ssh`, then on the Deck
+6. If `deckctl` itself is broken: `deckctl ssh`, then on the Deck
 
    ```sh
    systemctl --user stop 'deckctl-hold-*' 'deckctl-guard*' 'deckctl-restore-*'
@@ -22,7 +25,20 @@ Work through this list from the top. The first three need no Mac and no network.
 ## Test it
 
 `deckctl recover test`, or "Recovery, Test the way back" in Deck Control. The screen goes dark for
-30 seconds. Press the gesture. The result says whether the buttons or the timer brought it back.
+30 seconds. Press the power button. The result says whether a button or the timer brought it back.
+
+## The screen is on but black
+
+Steam goes black before it asks for a suspend and stays black until the Deck wakes up. If a sleep hold
+refuses the suspend, nothing wakes up. The panel has power, so `status` calls the screen on.
+
+deckctl therefore pauses `steamos-powerbuttond.service` while something holds the Deck awake, and
+answers the power button itself. It is started again when the last hold ends, and also if deckctl
+crashes. "Sleep" in Steam's own power menu still leads to the black screen during a session.
+
+The power button, `deckctl play` and `deckctl recover` detect this state and restart Steam. Servers
+keep running, Steam may ask for its PIN. With a game running, they only report it, because the
+restart would end the game: quit it first. `deckctl doctor` lists the state as `steam.screen`.
 
 ## The Deck does not sleep
 

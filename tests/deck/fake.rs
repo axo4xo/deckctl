@@ -7,14 +7,19 @@ use std::sync::{Arc, Mutex};
 use deckctl::config::Config;
 use deckctl::error::{Error, Result};
 use deckctl::platform::{Cmd, Machine, Output, Runner};
+use deckctl::power::button::STEAM_LISTENER;
 
 pub const WORLD: &str = "world.service";
 const PANEL: &str = "sys/class/drm/card0-eDP-1";
+const STEAM: &str = "steam-launcher.service";
+const STEAM_LOG: &str = "home/deck/.local/share/Steam/logs/webhelper_js.txt";
 
 struct Unit {
     pid: u32,
     /// Reason of the inhibitor this unit holds, if any.
     why: Option<String>,
+    /// Unit that systemd starts when this one ends.
+    then: Option<String>,
 }
 
 pub struct FakeDeck {
@@ -59,7 +64,40 @@ impl FakeDeck {
             _temp: temp,
         };
         deck.set_panel(true);
+        deck.start_session();
         Arc::new(deck)
+    }
+
+    fn start_session(&self) {
+        self.start(STEAM);
+        self.start(STEAM_LISTENER);
+        self.steam_logs("2026-12-27 16:51:12", "SuspendResumeStore - 1.1ms");
+    }
+
+    fn steam_logs(&self, time: &str, text: &str) {
+        let path = self.root.join(STEAM_LOG);
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        self.write(STEAM_LOG, &format!("{old}[{time}] SteamUI: INFO: {text}\n"));
+    }
+
+    /// Steam asked for a suspend and never saw a resume.
+    pub fn refuse_a_suspend(&self) {
+        self.steam_logs("2026-12-27 22:18:55", "SuspendResume: PrepareForSystemSuspend succeeded");
+    }
+
+    pub fn steam_gets_the_power_button(&self) -> bool {
+        self.pid(STEAM_LISTENER).is_some()
+    }
+
+    pub fn steam_pid(&self) -> u32 {
+        self.pid(STEAM).unwrap()
+    }
+
+    /// Makes the buttons readable. A guard listens until the returned lock is dropped.
+    pub fn buttons(self: &Arc<Self>) -> std::fs::File {
+        self.write("sys/class/input/event3/device/name", "AT Translated Set 2 keyboard\n");
+        self.write("dev/input/event3", "");
+        deckctl::modes::state::lock(&self.machine(), "listening").unwrap()
     }
 
     pub fn machine(self: &Arc<Self>) -> Machine {
@@ -88,7 +126,7 @@ impl FakeDeck {
 
     pub fn start(&self, unit: &str) -> u32 {
         let mut units = self.units.lock().unwrap();
-        let fresh = || Unit { pid: self.pids.fetch_add(1, Ordering::Relaxed), why: None };
+        let fresh = || Unit { pid: self.pids.fetch_add(1, Ordering::Relaxed), why: None, then: None };
         units.entry(unit.into()).or_insert_with(fresh).pid
     }
 
@@ -105,6 +143,7 @@ impl FakeDeck {
         self.units.lock().unwrap().clear();
         self.write("proc/sys/kernel/random/boot_id", "another-boot\n");
         self.set_panel(true);
+        self.start_session();
     }
 
     pub fn holds(&self) -> usize {
@@ -126,19 +165,33 @@ impl FakeDeck {
             }
             "stop" => {
                 let prefix = unit.strip_suffix('*');
-                self.units.lock().unwrap().retain(|name, _| match prefix {
-                    Some(prefix) => !name.starts_with(prefix),
-                    None => name != unit,
-                });
+                let ended = |name: &str| prefix.map_or(name == unit, |prefix| name.starts_with(prefix));
+                let mut units = self.units.lock().unwrap();
+                let then: Vec<_> =
+                    units.iter().filter(|(name, _)| ended(name)).filter_map(|(_, u)| u.then.clone()).collect();
+                units.retain(|name, _| !ended(name));
+                drop(units);
+                for unit in &then {
+                    self.start(unit);
+                }
                 ok("")
             }
+            "restart" => {
+                self.units.lock().unwrap().remove(unit);
+                self.start(unit);
+                self.steam_logs("2026-12-27 22:24:42", "SuspendResumeStore - 0.5ms");
+                ok("")
+            }
+            "show" if unit == STEAM => ok("Sun 2026-12-27 16:51:03 CET\n"),
             "show" => match self.pid(unit) {
                 Some(pid) => ok(&format!("ActiveState=active\nMainPID={pid}\nNRestarts=0\nMemoryCurrent=1048576\n")),
                 None => ok("ActiveState=inactive\nMainPID=0\n"),
             },
             "list-units" => {
                 let units = self.units.lock().unwrap();
-                ok(&units.keys().map(|name| format!("{name} loaded active running\n")).collect::<String>())
+                let prefix = unit.trim_end_matches('*');
+                let listed = units.keys().filter(|name| unit == "list-units" || name.starts_with(prefix));
+                ok(&listed.map(|name| format!("{name} loaded active running\n")).collect::<String>())
             }
             _ => ok(""),
         }
@@ -151,7 +204,10 @@ impl FakeDeck {
             name = format!("{name}.timer");
         }
         self.start(&name);
-        self.units.lock().unwrap().get_mut(&name).unwrap().why = value("--why=").map(String::from);
+        let mut units = self.units.lock().unwrap();
+        let unit = units.get_mut(&name).unwrap();
+        unit.why = value("--why=").map(String::from);
+        unit.then = value("--property=ExecStopPost=").and_then(|line| line.split(' ').next_back()).map(String::from);
         ok("")
     }
 

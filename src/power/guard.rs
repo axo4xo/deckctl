@@ -3,15 +3,16 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::{gesture, holds};
+use super::{button, display, gesture, holds};
 use crate::agents::{self, Admission};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::gateway;
 use crate::modes::state::{self, Intent, ResourceKind};
-use crate::modes::{jobs, screen};
+use crate::modes::{dark, jobs, screen};
 use crate::platform::{Cmd, Machine};
 use crate::services::Service;
+use crate::steam::{self, suspend};
 use crate::store;
 use crate::telemetry::{self, Snapshot, Tri};
 
@@ -34,6 +35,8 @@ pub fn start(machine: &Machine) -> Result<()> {
     }
     let exe = screen::helper()?;
     let unit = format!("--unit={UNIT}");
+    // Also runs after a crash, so Steam always gets its button back.
+    let give_back = format!("--property=ExecStopPost=-/usr/bin/systemctl --user start {}", button::STEAM_LISTENER);
     let args = [
         "--user",
         "--quiet",
@@ -42,6 +45,7 @@ pub fn start(machine: &Machine) -> Result<()> {
         "--description=deckctl local recovery and power guard",
         "--property=Restart=on-failure",
         "--property=RestartSec=1",
+        &give_back,
         &exe,
         "internal",
         "guard",
@@ -130,19 +134,28 @@ pub fn run(machine: &Machine) -> Result<()> {
         }
     }));
     let mut chord = gesture::Chord::default();
+    let mut power = button::Button::default();
     loop {
         let mut held = false;
-        if let Ok((key, at)) = keys.recv_timeout(Duration::from_millis(250)) {
+        let mut press = None;
+        let first = keys.recv_timeout(Duration::from_millis(250)).ok();
+        for (key, at) in first.into_iter().chain(keys.try_iter()) {
             held |= chord.observe(key, at);
-            for (key, at) in keys.try_iter() {
-                held |= chord.observe(key, at);
-            }
+            press = power.observe(key, at).or(press);
+        }
+        if let Some(press) = power.held(Instant::now()).or(press) {
+            background(Box::new(move |machine| {
+                if let Err(error) = on_power_button(machine, press) {
+                    eprintln!("power button: {error}");
+                }
+            }));
         }
         if chord.completed(Instant::now()) || held {
             eprintln!("volume buttons held, restoring the screen");
             if let Err(error) = on_gesture(machine) {
                 eprintln!("restore failed: {error}");
             }
+            background(Box::new(repair_steam));
         }
     }
 }
@@ -154,14 +167,14 @@ fn keep_listening(machine: &Machine, sender: &mpsc::Sender<(gesture::Key, Instan
     loop {
         if let Some(path) = gesture::device(machine) {
             let _listening = state::lock(machine, LISTENING);
-            eprintln!("listening to the volume buttons");
+            eprintln!("listening to the buttons");
             if let Err(error) = gesture::listen(path, sender) {
-                eprintln!("lost the volume buttons: {error}");
+                eprintln!("lost the buttons: {error}");
             }
             lost = Some(Instant::now());
         }
         if lost.is_some_and(|since| since.elapsed() >= DEAF_LIMIT) && state::load(machine).dark {
-            eprintln!("the volume buttons did not come back, restoring the screen");
+            eprintln!("the buttons did not come back, restoring the screen");
             match screen::light(machine) {
                 Ok(_) => lost = None,
                 Err(error) => eprintln!("restore failed: {error}"),
@@ -176,7 +189,8 @@ fn watch_power(machine: &Machine) {
     loop {
         let snapshot = telemetry::gather(machine);
         let step = policy.step(snapshot.power.ac, snapshot.power.battery_percent.value, Instant::now());
-        if let Err(error) = on_power(machine, step, &snapshot).and_then(|()| on_media(machine)) {
+        let done = [on_power(machine, step, &snapshot), on_media(machine), button::settle(machine)];
+        for error in done.into_iter().filter_map(Result::err) {
             eprintln!("guard: {error}");
         }
         std::thread::sleep(POWER_POLL);
@@ -202,6 +216,40 @@ fn renew_routes(machine: &Machine) {
     }
 }
 
+/// Light is not enough if Steam itself draws only black.
+fn repair_steam(machine: &Machine) {
+    match suspend::repair(machine) {
+        Ok(true) => eprintln!("{}", suspend::RESTARTED),
+        Ok(false) => {}
+        Err(error) => eprintln!("{error}"),
+    }
+}
+
+/// Switches only the screen. Unlike the volume buttons, it leaves every hold in place.
+pub fn on_power_button(machine: &Machine, press: button::Press) -> Result<()> {
+    let lit = display::is_lit(machine);
+    if lit && !button::is_ours(machine) {
+        return Ok(());
+    }
+    if !lit || suspend::is_stuck(machine) {
+        eprintln!("power button pressed, restoring the screen");
+        screen::light(machine)?;
+        if !lit {
+            state::update(machine, |s| s.gesture_proven_at = Some(store::now()))?;
+        }
+        repair_steam(machine);
+        return Ok(());
+    }
+    match press {
+        button::Press::Short => {
+            eprintln!("power button pressed, switching the screen off");
+            let session = telemetry::session(machine);
+            dark::go_dark(machine, None, session, &mut |event| eprintln!("{}", event.message)).map(drop)
+        }
+        button::Press::Long => steam::power_menu(machine),
+    }
+}
+
 fn on_gesture(machine: &Machine) -> Result<()> {
     screen::light(machine)?;
     holds::release(machine, "headless")?;
@@ -209,7 +257,8 @@ fn on_gesture(machine: &Machine) -> Result<()> {
         s.gesture_proven_at = Some(store::now());
         s.forget(ResourceKind::Hold, "headless");
         s.intent = Intent::Handheld;
-    })
+    })?;
+    button::settle(machine)
 }
 
 pub fn on_power(machine: &Machine, step: PowerStep, snapshot: &Snapshot) -> Result<()> {

@@ -22,6 +22,10 @@ pub fn run(context: &Context) -> Vec<Check> {
             _ => Check::new(&id, Outcome::Unknown, "the kernel gave no clear state"),
         });
     }
+    if crate::steam::suspend::is_stuck(machine) {
+        let detail = "Steam shows only black after a refused suspend";
+        checks.push(Check::new("steam.screen", Outcome::Warn, detail).fix("deckctl recover"));
+    }
     for disk in snapshot.storage.iter().filter(|d| d.mount != "/") {
         let free = disk.available.value.unwrap_or(0.0);
         let outcome = if free < 5.0 { Outcome::Warn } else { Outcome::Ok };

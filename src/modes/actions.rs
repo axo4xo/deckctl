@@ -4,22 +4,19 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::screen;
 use super::state::{self, Intent, ResourceKind};
+use super::{dark, screen};
 use crate::config::{Config, ServerKind};
 use crate::deploy::run::Place;
 use crate::error::{Error, Kind, Result};
 use crate::platform::{Cmd, Machine};
-use crate::power::{display, gesture, guard, holds};
+use crate::power::{button, display, gesture, guard, holds};
 use crate::protocol::{Event, Level};
 use crate::services::{self, Service};
+use crate::steam::suspend;
 use crate::telemetry::{self, SessionKind, Snapshot, Tri};
 use crate::transport::OnEvent;
 
-/// Safety net while a dark transition is not confirmed yet.
-const UNCONFIRMED: Duration = Duration::from_secs(45);
-/// How long the screen may stay dark before the button gesture has been proven once.
-const UNPROVEN: Duration = Duration::from_secs(20 * 60);
 /// Retry after a session ended with a screen that did not come back.
 const RETRY: Duration = Duration::from_secs(30);
 const HEADLESS_HOLD: &str = "headless";
@@ -143,10 +140,39 @@ impl Run<'_> {
 
     fn unhold(&mut self, owner: &str) -> Result<()> {
         holds::release(self.machine, owner)?;
-        state::update(self.machine, |s| s.forget(ResourceKind::Hold, owner))
+        state::update(self.machine, |s| s.forget(ResourceKind::Hold, owner))?;
+        self.settle_button();
+        Ok(())
     }
 
-    /// Hold, guard and a timed way back first. The panel goes dark last.
+    fn settle_button(&mut self) {
+        if let Err(error) = button::settle(self.machine) {
+            self.warn(format!("the power button could not be handed over: {}", error.message));
+        }
+    }
+
+    /// Light is not enough if Steam itself draws only black.
+    fn repair_steam(&mut self) {
+        match suspend::repair(self.machine) {
+            Ok(true) => self.warn(suspend::RESTARTED),
+            Ok(false) => {}
+            Err(error) => {
+                let hint = error.hint.map(|hint| format!(". {hint}")).unwrap_or_default();
+                self.warn(format!("{}{hint}", error.message));
+            }
+        }
+    }
+
+    /// Ends the guard unless a session still needs it.
+    fn retire_guard(&mut self) -> Result<()> {
+        let session = state::load(self.machine);
+        if session.dark || !session.resources.is_empty() || session.intent == Intent::Media {
+            self.settle_button();
+            return Ok(());
+        }
+        guard::stop(self.machine)
+    }
+
     fn headless(&mut self, intent: Intent) -> Result<Value> {
         let snapshot = telemetry::gather(self.machine);
         display::backend(snapshot.session)?;
@@ -155,56 +181,11 @@ impl Run<'_> {
                 .hint("quit it first, deckctl does not hide a running game"));
         }
         let new = self.hold(HEADLESS_HOLD, "headless mode")?;
-        let result = self.go_dark(intent, snapshot.session);
+        let result = dark::go_dark(self.machine, Some(intent), snapshot.session, self.report);
         if new && result.is_err() {
             self.unhold(HEADLESS_HOLD)?;
         }
         result
-    }
-
-    fn go_dark(&mut self, intent: Intent, session: SessionKind) -> Result<Value> {
-        guard::start(self.machine)?;
-        let generation = screen::claim_with_timer(self.machine, UNCONFIRMED)?;
-        state::update(self.machine, |s| s.intent = intent)?;
-        self.info("switching every display off");
-        if let Err(error) = screen::darken(self.machine, session, generation) {
-            // The switch may have worked and only its answer got lost, so ask for light again.
-            if state::load(self.machine).generation == generation
-                && let Err(error) = screen::light(self.machine)
-            {
-                self.warn(format!("the display does not react, the Deck tries again on its own: {}", error.message));
-            }
-            self.warn(format!("not dark: {}", error.message));
-            return Ok(json!({ "dark": false, "degraded": error.message }));
-        }
-        let gesture_ready = guard::hears_buttons(self.machine);
-        let proven = state::load(self.machine).gesture_proven_at.is_some() && gesture_ready;
-        let timed_restore = if proven {
-            screen::disarm_restore(self.machine, generation);
-            self.info(format!("displays are off. To bring them back, {}", gesture::DESCRIPTION));
-            None
-        } else if let Err(error) = screen::extend_restore(self.machine, generation, UNPROVEN) {
-            self.warn(format!(
-                "the screen comes back in {} seconds, no longer timer could be set: {}",
-                UNCONFIRMED.as_secs(),
-                error.message
-            ));
-            Some(UNCONFIRMED.as_secs())
-        } else {
-            let reason = if gesture_ready {
-                "because the button gesture was never proven. Run `deckctl recover test` once"
-            } else {
-                "because the volume buttons are not readable"
-            };
-            self.warn(format!("displays are off for {} minutes only, {reason}", UNPROVEN.as_secs() / 60));
-            Some(UNPROVEN.as_secs())
-        };
-        Ok(json!({
-            "dark": true,
-            "generation": generation,
-            "gesture_ready": gesture_ready,
-            "timed_restore_seconds": timed_restore,
-        }))
     }
 
     fn preflight(&mut self, name: &str, snapshot: &Snapshot) -> Result<()> {
@@ -331,8 +312,13 @@ impl Run<'_> {
     fn benchmark(&mut self, project: &str, seconds: u64, place: Option<Place>) -> Result<Value> {
         const HOLD: &str = "benchmark";
         holds::acquire(self.machine, HOLD, &format!("measuring {project}"))?;
-        let result = crate::deploy::bench::run(self.machine, project, seconds, place, self.report);
+        // Without the guard, the power button would black out Steam in the middle of the run.
+        let result = guard::start(self.machine).and_then(|()| {
+            self.settle_button();
+            crate::deploy::bench::run(self.machine, project, seconds, place, self.report)
+        });
         holds::release(self.machine, HOLD)?;
+        self.retire_guard()?;
         Ok(serde_json::to_value(result?)?)
     }
 
@@ -367,6 +353,10 @@ impl Run<'_> {
             s.forget(ResourceKind::Hold, HEADLESS_HOLD);
             s.intent = Intent::Handheld;
         })?;
+        self.settle_button();
+        if wanted == SessionKind::Gamescope {
+            self.repair_steam();
+        }
         let after = self.services();
         if before != after {
             return Err(Error::command(format!("a service changed during the switch: {before:?} became {after:?}")));
@@ -509,36 +499,48 @@ impl Run<'_> {
         Ok(json!({ "intent": "media" }))
     }
 
-    /// Goes dark for a short, timed moment so a person can prove the button gesture.
+    /// Goes dark for a short, timed moment so a person can prove a button.
     fn recovery_test(&mut self) -> Result<Value> {
+        const HOLD: &str = "recovery-test";
+        // Holds sleep off, so the power button belongs to the guard and not to Steam.
+        holds::acquire(self.machine, HOLD, "testing the way back")?;
+        let result = self.prove_a_button();
+        holds::release(self.machine, HOLD)?;
+        self.retire_guard()?;
+        result
+    }
+
+    fn prove_a_button(&mut self) -> Result<Value> {
         const WINDOW: Duration = Duration::from_secs(30);
         let snapshot = telemetry::gather(self.machine);
         guard::start(self.machine)?;
         if !guard::hears_buttons(self.machine) {
-            return Err(Error::unsupported("the guard cannot read the volume buttons")
+            return Err(Error::unsupported("the guard cannot read the buttons")
                 .hint("run `deckctl down` and try again while the Deck shows Gaming Mode or the desktop"));
         }
-        let was_dark = state::load(self.machine).dark;
+        self.settle_button();
         let generation = screen::claim_with_timer(self.machine, WINDOW)?;
         self.info(format!("going dark for {} s. Now {}", WINDOW.as_secs(), gesture::DESCRIPTION));
-        screen::darken(self.machine, snapshot.session, generation)?;
+        if let Err(error) = screen::darken(self.machine, snapshot.session, generation)
+            // A quick press ends the darkness before it is confirmed. That is a success here.
+            && state::load(self.machine).generation == generation
+        {
+            return Err(error);
+        }
         let started = std::time::Instant::now();
         while state::load(self.machine).generation == generation {
             if started.elapsed() > WINDOW + Duration::from_secs(15) {
                 screen::light(self.machine)?;
-                return Err(Error::new(Kind::Command, "neither the gesture nor the timer restored the screen in time"));
+                return Err(Error::new(Kind::Command, "neither a button nor the timer restored the screen in time"));
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         let proven = state::load(self.machine).gesture_proven_at.is_some_and(|at| at >= crate::store::now() - 60);
         if proven {
             screen::disarm_restore(self.machine, generation);
-            self.info("the button gesture works");
+            self.info("the button works");
         } else {
-            self.warn("the timer brought the screen back, the gesture was not seen");
-        }
-        if !was_dark && state::load(self.machine).resources.is_empty() {
-            guard::stop(self.machine)?;
+            self.warn("the timer brought the screen back, no button was seen");
         }
         Ok(json!({ "gesture_proven": proven, "timer_works": !proven }))
     }
@@ -584,6 +586,14 @@ pub fn recover(machine: &Machine) -> Result<Value> {
     }
     stop_units(machine, "deckctl-restore-*", &mut steps);
     stop_units(machine, "deckctl-hold-headless.service", &mut steps);
+    if let Err(error) = button::settle(machine) {
+        steps.push(format!("the power button could not be handed over: {}", error.message));
+    }
+    match suspend::repair(machine) {
+        Ok(true) => steps.push(suspend::RESTARTED.into()),
+        Ok(false) => {}
+        Err(error) => steps.push(error.message),
+    }
     Ok(json!({ "steps": steps }))
 }
 

@@ -54,7 +54,7 @@ pub struct Session {
     /// Brightness before the first dark transition of this session.
     pub original_brightness: Option<u64>,
     pub resources: Vec<Resource>,
-    /// When a person last proved that the button gesture brings the screen back.
+    /// When a person last proved that a button on the Deck brings the screen back.
     pub gesture_proven_at: Option<i64>,
 }
 
@@ -80,7 +80,7 @@ pub fn file(machine: &Machine) -> PathBuf {
 }
 
 /// Missing, damaged or newer state must never block recovery, so all of them read as a fresh one.
-/// After a reboot only the generation and the proven gesture are still true.
+/// After a reboot only the generation and the proven button are still true.
 pub fn load(machine: &Machine) -> Session {
     let boot = machine.read("/proc/sys/kernel/random/boot_id").unwrap_or_default();
     match store::read_json::<Session>(&file(machine)) {

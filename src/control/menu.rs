@@ -61,9 +61,9 @@ impl Item {
                 "Warns players for 30 seconds, saves and stops what this session started. The Deck may sleep again."
             }
             Item::Status => "What runs, what keeps the Deck awake and how full the battery is.",
-            Item::Recovery => "Prove that the volume buttons bring the screen back, or repair a stuck state.",
+            Item::Recovery => "Prove that a button brings the screen back, or repair a stuck state.",
             Item::TestGesture => {
-                "The screen goes dark for 30 seconds. Hold both volume buttons to bring it back. Do this once before you rely on it."
+                "The screen goes dark for 30 seconds. Press the power button to bring it back. Do this once before you rely on it."
             }
             Item::Repair => "Turns the screen on, ends stuck operations and clears old timers. Servers keep running.",
             Item::Return => "Back to the main menu.",
@@ -235,7 +235,7 @@ impl Menu {
             }
             Item::Recovery => self.view = View::List { items: &RECOVERY, selected: 0 },
             Item::TestGesture => {
-                self.work("Hold Volume Up and Volume Down", Next::ShowResult);
+                self.work("Press the power button", Next::ShowResult);
                 return Effect::Follow(Action::RecoveryTest);
             }
             Item::Repair => {
@@ -324,9 +324,9 @@ pub fn summary(machine: &Machine, config: &Config) -> Summary {
     }
     let proven = state::load(machine).gesture_proven_at.is_some();
     summary.details.push(if proven {
-        "Volume button gesture: proven".into()
+        "Way back by button: proven".into()
     } else {
-        "Volume button gesture: never tested, see Recovery".into()
+        "Way back by button: never tested, see Recovery".into()
     });
     summary
 }

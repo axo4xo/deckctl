@@ -10,7 +10,8 @@ deckctl play            screen and Gaming Mode back, the world and all jobs keep
 deckctl down            close routes, save and stop what this session started, allow sleep again
 ```
 
-No Mac nearby: **hold Volume Up and Volume Down together for two seconds** and the screen comes back.
+No Mac nearby: while deckctl keeps the Deck awake, **the power button switches the screen on and off**.
+Everything else keeps running. After `down`, the button suspends the Deck again.
 
 ## What it needs
 
@@ -29,7 +30,7 @@ deckctl connect deck --ssh deck     # an SSH alias or user@host that ssh already
 deckctl bootstrap --linger            # installs the helper, lets user services outlive the login
 deckctl doctor
 deckctl steam setup                   # Deck Control menu for Gaming Mode and the desktop
-deckctl recover test                  # proves the button gesture, 30 seconds of darkness
+deckctl recover test                  # proves the way back by button, 30 seconds of darkness
 ```
 
 Details, updates and rollback: [docs/installation.md](docs/installation.md).

@@ -4,7 +4,9 @@ mod processes;
 
 use serde::{Deserialize, Serialize};
 
-pub use probes::{disk_usage, displays, fingerprint, gather, hex, identity, inhibitors, running_game, sensors};
+pub use probes::{
+    disk_usage, displays, fingerprint, gather, hex, identity, inhibitors, running_game, sensors, session,
+};
 pub use processes::{Process, processes};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -20,7 +20,7 @@ cli -> transport (OpenSSH) ------> deckctl internal rpc -> ops -> power, modes, 
 | `ops` | maps a request to the module that handles it |
 | `platform` | program runner with deadlines, file roots, both replaceable in tests |
 | `telemetry` | sysfs, hwmon, power, displays, sessions. Unknown values carry a reason |
-| `power` | sleep holds, displays, brightness, button gesture, guard |
+| `power` | sleep holds, displays, brightness, buttons, guard |
 | `modes` | `host`, `play`, `down` and the rest as jobs, plus the saved session state |
 | `services` | systemd units, readiness, Minecraft protocol and RCON, backups |
 | `gateway` | leases for public routes, both the client and the gateway side |
@@ -41,25 +41,31 @@ request carries an ID, so a retry after a lost answer finds the same job instead
 one. The client only follows a log.
 
 **One transition at a time, but recovery never waits.** Transitions share a lock. `display on`,
-`recover` and the gesture do not take it.
+`recover` and the buttons do not take it.
 
 **A generation number protects the screen.** Every request to go dark or light raises it. A timer or
 a slow job that carries an older number does nothing, so nothing can darken a screen that somebody
 has just brought back.
 
-**Going dark comes last.** First the sleep hold, then the guard with the button gesture, then a timed
+**Going dark comes last.** First the sleep hold, then the guard with the buttons, then a timed
 restore on the Deck, then the display. The result is read from the kernel, not assumed.
 
-**Buttons only count when somebody listens.** The guard holds a file lock while it reads the volume
+**Buttons only count when somebody listens.** The guard holds a file lock while it reads the
 buttons. Without that lock, or without one proven use, the timer stays armed. If the buttons
 disappear during a dark session, the guard switches the screen on.
+
+**The power button has one owner.** Steam answers it with a suspend request and goes black, and a
+refused request leaves it black. While a hold exists, SteamOS's button service is paused and the guard
+switches the screen instead. The guard's unit starts that service again in `ExecStopPost`, which also
+runs after a crash. The guard cannot claim the input device alone, because the volume buttons are on
+the same one.
 
 **Lighting needs nothing else.** A full disk, a lost network or a broken state file is logged, but the
 screen is switched on anyway. `down` reports an error and keeps buttons and timer if the screen does
 not come back.
 
 **A reboot ends a session.** The saved state carries the boot ID. Holds, ownership and darkness of an
-earlier boot do not count, the proven gesture does.
+earlier boot do not count, the proven button does.
 
 **Holds are processes.** Each hold is a `systemd-inhibit` unit with an owner and a reason. When the
 unit ends, the hold is gone, whatever happened to deckctl. `status` reads them from logind and also

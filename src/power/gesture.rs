@@ -1,4 +1,4 @@
-//! The local way back: hold both volume buttons. Works in the dark, in both sessions, without
+//! The local way back that always works: hold both volume buttons. Works in the dark, in both sessions, without
 //! a network, Steam or root. The seated user may read that keyboard device.
 use std::fs::File;
 use std::io::Read;
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::platform::{Machine, name, read_trimmed};
 
 pub const HOLD: Duration = Duration::from_millis(1500);
-pub const DESCRIPTION: &str = "hold Volume Up and Volume Down together for two seconds";
+pub const DESCRIPTION: &str = "press the power button, or hold Volume Up and Volume Down together for two seconds";
 
 const EV_KEY: u16 = 1;
 const VOLUME_DOWN: u16 = 114;
@@ -86,7 +86,7 @@ impl Chord {
     }
 }
 
-/// The keyboard device that carries the volume buttons, if this user may read it.
+/// The keyboard device that carries the volume buttons and the power button, if this user may read it.
 pub fn device(machine: &Machine) -> Option<PathBuf> {
     machine.list("/sys/class/input").into_iter().find_map(|dir| {
         let event = name(&dir);
