@@ -445,7 +445,7 @@ pub fn backups(backups: &[Backup]) -> String {
     if backups.is_empty() {
         return "no backups made by deckctl yet\n".into();
     }
-    table(&backups.iter().map(|b| vec![b.id.clone(), megabytes(b.size_bytes), b.path.clone()]).collect::<Vec<_>>())
+    table(&backups.iter().map(|b| vec![b.id.clone(), size(b.size_bytes), b.path.clone()]).collect::<Vec<_>>())
 }
 
 pub fn restored(r: &Restored) -> String {
@@ -486,7 +486,7 @@ pub fn games(games: &[App]) -> String {
                 vec![
                     g.appid.to_string(),
                     g.name.clone(),
-                    megabytes(g.size_bytes),
+                    size(g.size_bytes),
                     if g.installed { String::new() } else { "not ready".into() },
                     g.library.clone(),
                 ]
@@ -506,7 +506,7 @@ pub fn downloads(games: &[App]) -> String {
                 vec![
                     g.appid.to_string(),
                     g.name.clone(),
-                    format!("{} of {}", megabytes(g.downloaded_bytes), megabytes(g.to_download_bytes)),
+                    format!("{} of {}", size(g.downloaded_bytes), size(g.to_download_bytes)),
                     if g.downloading { "active".into() } else { "update pending".into() },
                 ]
             })
@@ -518,7 +518,7 @@ pub fn save_backups(backups: &[SaveBackup]) -> String {
     if backups.is_empty() {
         return "no save backups yet\n".into();
     }
-    let rows: Vec<_> = backups.iter().map(|b| vec![b.id.clone(), megabytes(b.size_bytes), b.path.clone()]).collect();
+    let rows: Vec<_> = backups.iter().map(|b| vec![b.id.clone(), size(b.size_bytes), b.path.clone()]).collect();
     let links = backups.iter().flat_map(|b| &b.skipped_links);
     links.fold(table(&rows), |out, link| out + &format!("  not included, it is a link: {link}\n"))
 }
