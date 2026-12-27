@@ -22,6 +22,16 @@ pub enum Place {
     Offscreen,
 }
 
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Place::Desktop => "in a window",
+            Place::Steam => "through Steam",
+            Place::Offscreen => "off-screen",
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Started {
     pub release: String,

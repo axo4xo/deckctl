@@ -82,12 +82,13 @@ pub fn run(machine: &Machine, project: &str, seconds: u64, place: Option<Place>,
     let at = store::now();
     let logs = release::root(machine, project)?.join("benchmarks").join(at.to_string());
     std::fs::create_dir_all(&logs).map_err(|e| Error::io(logs.display(), e))?;
+    // An invisible overlay, because MangoHud does not log at all with no_display.
     let environment = [
         ("MANGOHUD".to_string(), "1".to_string()),
         (
             "MANGOHUD_CONFIG".to_string(),
             format!(
-                "no_display,autostart_log=1,log_interval=0,log_duration={seconds},output_folder={}",
+                "alpha=0,background_alpha=0,autostart_log=1,log_interval=0,log_duration={seconds},output_folder={}",
                 logs.display()
             ),
         ),
@@ -95,7 +96,7 @@ pub fn run(machine: &Machine, project: &str, seconds: u64, place: Option<Place>,
     let own_log = release.frame_log.as_ref().map(|path| directory.join(path));
     let own_log_before = own_log.as_deref().and_then(modified);
 
-    report(Event::new(Level::Info, format!("running {} for {seconds} s, {place:?}", release.id)));
+    report(Event::new(Level::Info, format!("running {} for {seconds} s {place}", release.id)));
     machine.check(run::command(machine, project, place, &environment)?)?;
     let started = Instant::now();
     // MangoHud needs a moment before its log starts and after it ends.

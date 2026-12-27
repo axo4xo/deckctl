@@ -56,8 +56,7 @@ pub fn releases(releases: &[Summary]) -> String {
 pub fn started(name: &str, started: &Started) -> String {
     match started.place {
         Place::Steam => format!("asked Steam to start {name} {}\n", started.release),
-        Place::Desktop => format!("{name} {} runs in a window, see `deckctl logs {name}`\n", started.release),
-        Place::Offscreen => format!("{name} {} runs off-screen, see `deckctl logs {name}`\n", started.release),
+        place => format!("{name} {} runs {place}, see `deckctl logs {name}`\n", started.release),
     }
 }
 
@@ -88,17 +87,12 @@ fn number(value: Option<f64>, unit: &str) -> String {
 }
 
 fn conditions(b: &Benchmark) -> String {
-    let place = match b.place {
-        Place::Offscreen => "off-screen",
-        Place::Desktop => "in a window",
-        Place::Steam => "through Steam",
-    };
     let power = match b.on_ac {
         Tri::Yes => "on AC",
         Tri::No => "on battery",
         Tri::Unknown => "power source unknown",
     };
-    format!("{} s {place}, {}, {power}", b.requested_seconds, b.resolution)
+    format!("{} s {}, {}, {power}", b.requested_seconds, b.place, b.resolution)
 }
 
 pub fn benchmark_result(value: Option<&Value>) -> String {
