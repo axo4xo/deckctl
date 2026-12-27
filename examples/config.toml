@@ -5,7 +5,7 @@ default_host = "deck"
 
 [host.deck]
 ssh = "deck"      # SSH alias or user@host, already trusted in known_hosts
-gateway = "vps"   # SSH alias of the public gateway
+gateway = "deckctl-gw@203.0.113.10"   # optional, see docs/gateway.md
 
 # Empty values mean "not configured". `deckctl wake setup` fills them in.
 [host.deck.wake]
@@ -25,7 +25,8 @@ directory = "~/servers/minecraft"
 argv = ["./run.sh", "nogui"]
 tcp = [25565]
 udp = []
-public = false
+public = false    # true lets deckctl open and close the route through the gateway
+public_address = "203.0.113.10:25565"   # optional, checked from outside by `host`
 require_ac = true
 keep_awake = true
 
@@ -33,6 +34,8 @@ keep_awake = true
 environment = "Steam Deck"
 on_battery = "drain"
 warn_below_percent = 30
+max_jobs = 2
+memory_max_mb = 4096
 
 [project.example]
 host = "deck"
@@ -40,9 +43,12 @@ directory = "~/projects/example"
 build = ["cargo", "zigbuild", "--release", "--target", "x86_64-unknown-linux-gnu.2.31"]
 output = "dist/linux"
 launch = ["./game.x86_64"]
+keep_releases = 3
+# frame_log = "frames.csv"   # one frame time in ms per line, if the game writes its own
 
 [sync.music]
 host = "deck"
 local = "~/Music/Deck"
 remote = "~/Music"
 exclude = [".DS_Store"]
+delete = false    # true also removes remote files, after a preview and --yes

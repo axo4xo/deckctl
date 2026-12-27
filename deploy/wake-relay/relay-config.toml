@@ -1,0 +1,15 @@
+# ~/.config/deckctl/config.toml on the wake relay, an always-on machine in the Deck's home network.
+# The target is pinned here. A client can only trigger it, never choose it.
+schema = 1
+default_host = "deck"
+
+[host.deck]
+ssh = "deck"      # not used by the relay
+
+# Copy these values from the Mac after `deckctl wake setup`.
+[host.deck.wake]
+method = "wifi"
+mac = "02:00:00:00:00:01"
+network = "192.0.2.0/24"
+broadcast = "192.0.2.255"
+router_mac = "02:00:00:00:00:fe"
