@@ -43,7 +43,8 @@ impl Editor {
         Ok(())
     }
 
-    /// Copies every key of `other` over this document. Keys that only exist here stay.
+    /// Copies `other` over this document. Sections that only exist here stay, but a setting that
+    /// `other` dropped from a shared section goes, so a removed gateway cannot live on.
     pub fn merge(&mut self, other: &str) -> Result<()> {
         let other = Self::parse(other)?;
         merge(self.document.as_table_mut(), other.document.as_table());
@@ -64,6 +65,7 @@ impl Editor {
 }
 
 fn merge(target: &mut Table, source: &Table) {
+    target.retain(|key, item| item.is_table() || source.contains_key(key));
     for (key, item) in source {
         match (target.get_mut(key).and_then(Item::as_table_mut), item.as_table()) {
             (Some(target), Some(source)) => merge(target, source),
@@ -90,11 +92,13 @@ mod tests {
         let mut editor =
             Editor::parse("schema = 1 # mine\n[host.a]\nssh = \"x\"\n[agents]\nenvironment = \"E\"\n").unwrap();
         editor.set(&["host", "a", "wake", "mac"], "02:00:00:00:00:01").unwrap();
+        editor.set(&["host", "a", "gateway"], "gw").unwrap();
         editor.merge("schema = 1\n[host.a]\nssh = \"y\"\n").unwrap();
         let text = editor.text();
         let config = Config::parse(&text).unwrap();
         assert!(text.contains("# mine"));
         assert_eq!(config.host["a"].ssh, "y");
+        assert_eq!(config.host["a"].gateway, None, "a setting removed at the source goes");
         assert_eq!(config.host["a"].wake.mac.unwrap().to_string(), "02:00:00:00:00:01");
         assert_eq!(config.agents.unwrap().environment, "E");
     }

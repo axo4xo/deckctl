@@ -302,7 +302,10 @@ impl Run<'_> {
             return Err(Error::refused(format!("{name} is private"))
                 .hint(format!("set public = true in [server.{name}], then run `deckctl bootstrap`")));
         }
-        self.service(name)?.probe()?;
+        self.service(name)?.probe().map_err(|error| {
+            Error::refused(format!("{name} does not answer, so nothing was made public: {}", error.message))
+                .hint(format!("deckctl server start {name}"))
+        })?;
         guard::start(self.machine)?;
         self.open_route(name)?;
         Ok(json!({ "server": name, "public": true }))
