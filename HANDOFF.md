@@ -23,7 +23,7 @@ what is missing. Nothing in the last list is claimed to work.
 | Steam | "Deck Control" added once by `steam setup`, host flow with a cancelled and a completed countdown, timer path of "Test the way back" |
 | Steam library | `games`, `downloads`, `screenshots`, `proton prefix`, `saves backup` of three games, compared with the originals |
 | Gateway | Deck to a container gateway over the restricted key: open, renewed past the lease end, `hide`, `server stop`, `down`, gateway lost while open |
-| Agents | T3 Code service on loopback, a background job that survived a closed SSH connection, a dark screen and `play` |
+| Agents | T3 Code service on loopback with T3 Connect signed in, `work`, a background job that survived a closed SSH connection, a dark screen and `play`, `down` afterwards |
 
 ## Simulated
 
@@ -56,7 +56,7 @@ what is missing. Nothing in the last list is claimed to work.
 | --- | --- |
 | Gateway on the real VPS | administrator access, see [docs/gateway.md](docs/gateway.md). Another always-on tunnel serves the world today, deckctl leaves it alone |
 | Remote wake while away | an always-on machine at home, see [docs/wake.md](docs/wake.md) |
-| `deckctl work` | the T3 Connect sign-in on the Deck |
+| A T3 thread on the Deck | Claude or Codex signed in on the Deck, then a thread started from the T3 client |
 | Ethernet and dock tests | a dock with a network port |
 
 ## Known limits
