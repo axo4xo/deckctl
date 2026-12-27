@@ -1,19 +1,33 @@
 //! Time-limited public routes. The Deck asks, the gateway decides from its own allowlist.
 pub mod lease;
 
+use std::io::Read;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::platform::{RealRunner, Runner};
+use crate::platform::{Cmd, Machine, RealRunner};
 use crate::services::minecraft;
 use crate::transport::Ssh;
 use lease::{Reply, RouteRequest};
 
 /// A key that can do nothing but renew and release predefined routes.
 const KEY: &str = ".ssh/deckctl_gateway";
+pub const SETUP: &str = include_str!("../../deploy/gateway/setup.sh");
+
+/// Public half of the Deck's gateway key. Creates the pair on first use, the private half never leaves.
+pub fn public_key(machine: &Machine) -> Result<String> {
+    let key = machine.home.join(KEY);
+    let public = key.with_extension("pub");
+    if !public.exists() {
+        let path = key.to_string_lossy();
+        machine
+            .check(Cmd::new("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "deckctl-gateway", "-f", &path]))?;
+    }
+    std::fs::read_to_string(&public).map(|t| t.trim().to_string()).map_err(|e| Error::io(public.display(), e))
+}
 
 fn gateway(config: &Config) -> Result<&str> {
     config.host.values().find_map(|h| h.gateway.as_deref()).ok_or_else(|| {
@@ -39,6 +53,10 @@ pub fn renew(config: &Config, name: &str) -> Result<Reply> {
 
 pub fn release(config: &Config, name: &str) -> Result<Reply> {
     request(config, &RouteRequest::Release { route: name.into() })
+}
+
+pub fn leases(config: &Config) -> Result<Reply> {
+    request(config, &RouteRequest::Status)
 }
 
 /// What a player sees: real status requests to the public address.
@@ -87,10 +105,15 @@ pub fn path_test(address: &str, count: u32) -> Result<PathTest> {
     })
 }
 
-/// Body of the restricted SSH command on the gateway.
+/// Body of the restricted SSH command on the gateway. Its lease timer sends `Status` the same way.
 pub fn serve() -> Result<()> {
-    let text = std::io::read_to_string(std::io::stdin()).map_err(|e| Error::io("stdin", e))?;
-    let reply = lease::Gateway::open(&RealRunner as &dyn Runner)?.handle(&serde_json::from_str(&text)?)?;
+    let mut text = String::new();
+    std::io::stdin().take(4096).read_to_string(&mut text).map_err(|e| Error::io("stdin", e))?;
+    let request = serde_json::from_str(&text)?;
+    // The timer and the Deck may arrive together, and both rewrite the lease file.
+    let lock = std::fs::File::create("/var/lib/deckctl/lock").map_err(|e| Error::io("/var/lib/deckctl/lock", e))?;
+    lock.lock().map_err(|e| Error::io("lease lock", e))?;
+    let reply = lease::Gateway::open(&RealRunner)?.handle(&request)?;
     println!("{}", serde_json::to_string(&reply)?);
     Ok(())
 }

@@ -2,15 +2,12 @@
 use serde_json::{Value, json};
 
 use super::app::{App, QUICK};
-use super::args::{
-    AgentsCommand, DisplayCommand, NetCommand, ProtonCommand, SavesCommand, ServerCommand, SteamCommand, T3Command,
-};
+use super::args::{AgentsCommand, DisplayCommand, ProtonCommand, SavesCommand, ServerCommand, SteamCommand, T3Command};
 use super::flow::{self, FOLLOW};
 use super::view;
 use crate::agents::{Admission, AgentStatus, t3::T3Status};
 use crate::control::{Installed, NAME};
 use crate::error::{Error, Result};
-use crate::gateway;
 use crate::modes::Action;
 use crate::power::sleep::SleepReport;
 use crate::protocol::{Check, Overview, Request, ServerStats};
@@ -91,42 +88,6 @@ pub fn server(app: &App, command: ServerCommand) -> Result<()> {
             let restored: Restored = app.call(Request::Restore { server: name, id }, 1800)?;
             app.show(&restored, view::restored);
         }
-    }
-    Ok(())
-}
-
-pub fn net(app: &App, command: NetCommand) -> Result<()> {
-    let config = app.config()?;
-    match command {
-        NetCommand::Status => {
-            let (name, host) = app.host()?;
-            let overview: Overview = app.call(Request::Status, QUICK)?;
-            let value =
-                json!({ "gateway": host.gateway, "services": overview.services, "network": overview.snapshot.network });
-            app.show(&value, |_| view::net(&name, host.gateway.as_deref(), &overview));
-        }
-        NetCommand::Test { address, count } => {
-            let address = address
-                .or_else(|| config.server.values().find_map(|s| s.public_address.clone()))
-                .ok_or_else(|| Error::usage("which address? No server has a public_address"))?;
-            let test = gateway::path_test(&address, count)?;
-            app.show(&test, |t| {
-                format!(
-                    "{address} answers from here: {}, {} of {} players\n  \
-                     {:.0} ms median, {:.0} best, {:.0} worst, {} of {} requests lost\n",
-                    t.version, t.players.online, t.players.max, t.median_ms, t.best_ms, t.worst_ms, t.lost, t.sent
-                )
-            });
-        }
-        NetCommand::Expose { server } => {
-            let service = config.server(&server)?;
-            if app.global.dry_run {
-                app.say(&format!("would open tcp {:?} udp {:?} for {server}", service.tcp, service.udp));
-                return Ok(());
-            }
-            flow::act(app, Action::Expose { server }, FOLLOW)?;
-        }
-        NetCommand::Hide { server } => flow::act(app, Action::Hide { server }, FOLLOW)?,
     }
     Ok(())
 }

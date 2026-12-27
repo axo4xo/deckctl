@@ -148,3 +148,18 @@ fn completions_know_the_commands() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.starts_with("#compdef deckctl") && text.contains("headless"));
 }
+
+#[test]
+fn a_wake_relay_outside_the_home_network_sends_nothing() {
+    let output = Mac::new(ASLEEP).run(&["internal", "wake-relay"]);
+    assert_eq!(output.status.code(), Some(7), "{}", stderr(&output));
+}
+
+#[test]
+fn net_setup_explains_the_gateway_without_touching_it() {
+    let mac = Mac::new(REAL_HELPER);
+    let config = CONFIG.replace("binary =", "gateway = \"deckctl-gw@203.0.113.1\"\nbinary =");
+    std::fs::write(mac.path("config.toml"), config).unwrap();
+    assert!(!mac.run(&["net", "setup", "--dry-run"]).status.success(), "creates a key, so it has no dry run");
+    assert!(!mac.path(".ssh/deckctl_gateway").exists());
+}

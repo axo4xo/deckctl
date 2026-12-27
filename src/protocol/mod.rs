@@ -64,6 +64,8 @@ pub enum Request {
     WakeInspect,
     WakeSetup { interface: Option<String>, reconnect: bool },
     WakeRestore,
+    GatewayKey,
+    Leases,
 
     ServerLogs { server: String, follow: bool, lines: u32 },
     ServerStats { server: String },

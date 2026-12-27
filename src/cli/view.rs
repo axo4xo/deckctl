@@ -22,7 +22,7 @@ fn heading(text: &str) -> String {
     paint(Color::Bold, text, Stream::Stdout)
 }
 
-fn row(out: &mut String, label: &str, value: impl std::fmt::Display) {
+pub fn row(out: &mut String, label: &str, value: impl std::fmt::Display) {
     let _ = writeln!(out, "  {label:<12} {value}");
 }
 
@@ -454,32 +454,6 @@ pub fn restored(r: &Restored) -> String {
         "backup {} matches its checksum and {world}\n  {} database(s) passed their integrity check\n  unpacked to {}\n",
         r.id, r.databases_checked, r.directory
     )
-}
-
-pub fn net(name: &str, gateway: Option<&str>, o: &Overview) -> String {
-    let mut out = String::new();
-    row(&mut out, "gateway", gateway.unwrap_or("none configured, deckctl opens nothing"));
-    for interface in o.snapshot.network.iter().filter(|i| !i.addresses.is_empty()) {
-        row(&mut out, &interface.name, interface.addresses.join(", "));
-    }
-    for s in &o.services {
-        row(
-            &mut out,
-            &s.name,
-            format!(
-                "tcp {:?} udp {:?}, {}",
-                s.tcp,
-                s.udp,
-                match (s.public, &s.public_address) {
-                    (true, _) => "public through deckctl's gateway".to_string(),
-                    (false, Some(address)) => format!("reachable at {address} through a route deckctl does not manage"),
-                    (false, None) => "private".to_string(),
-                }
-            ),
-        );
-    }
-    let _ = writeln!(out, "  {name} itself needs no open port on your router");
-    out
 }
 
 pub fn agents(status: &AgentStatus) -> String {

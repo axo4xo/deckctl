@@ -128,6 +128,15 @@ pub fn describe(app: &App) -> Result<String> {
     }
 }
 
+/// Whatever the client asked for, only the target pinned in this machine's config gets a packet.
+pub fn relay(app: &App) -> Result<()> {
+    let (_, host) = app.host()?;
+    match wake::plan(&host.wake, &wake::local_addresses(), wake::router_mac(&RealRunner))? {
+        (mac, Route::Local { source, broadcast, .. }) => wake::send(mac, source, broadcast).map(drop),
+        (_, Route::Relay { .. }) => Err(Error::refused("a wake relay must be in the home network itself")),
+    }
+}
+
 fn cache(name: &str) -> Result<PathBuf> {
     Ok(paths::state_dir()?.join("hosts").join(format!("{name}.wake.json")))
 }

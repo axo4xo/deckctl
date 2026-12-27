@@ -168,7 +168,7 @@ fn on_gesture(machine: &Machine) -> Result<()> {
     })
 }
 
-fn on_power(machine: &Machine, step: PowerStep, snapshot: &Snapshot) -> Result<()> {
+pub fn on_power(machine: &Machine, step: PowerStep, snapshot: &Snapshot) -> Result<()> {
     match step {
         PowerStep::None => Ok(()),
         PowerStep::Drain => {

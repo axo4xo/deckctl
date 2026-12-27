@@ -8,7 +8,7 @@ use serde_json::json;
 use super::app::{App, QUICK};
 use super::args::{Cli, Command, FanCommand, InternalCommand, Preset, RecoverCommand};
 use super::flow::{self, FOLLOW, act};
-use super::{dev, output, remote, setup, view, wake};
+use super::{dev, net, output, remote, setup, view, wake};
 use crate::config::{Config, Editor};
 use crate::error::{Error, Result};
 use crate::modes::{Action, jobs, screen};
@@ -60,7 +60,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
 
         Command::Server { command } => remote::server(&app, command)?,
         Command::Mc { command } => remote::server(&app, command.into_server())?,
-        Command::Net { command } => remote::net(&app, command)?,
+        Command::Net { command } => net::run(&app, command)?,
         Command::Agents { command } => remote::agents(&app, command)?,
         Command::T3 { command } => remote::t3(&app, command)?,
         Command::Games { all } => remote::games(&app, all)?,
@@ -203,6 +203,7 @@ fn internal(app: &App, command: InternalCommand) -> Result<()> {
         InternalCommand::Restore { generation } => restore(&Machine::real()?, generation),
         InternalCommand::Guard => guard::run(&Machine::real()?),
         InternalCommand::Route => crate::gateway::serve(),
+        InternalCommand::WakeRelay => wake::relay(app),
     }
 }
 

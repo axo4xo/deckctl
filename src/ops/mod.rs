@@ -16,7 +16,7 @@ use crate::power::{display, sleep};
 use crate::protocol::{Envelope, Event, Frame, Hello, Overview, PROTOCOL, Request, ServerStats};
 use crate::services::{Service, backup};
 use crate::transport::OnEvent;
-use crate::{agents, control, deploy, steam, telemetry, wake};
+use crate::{agents, control, deploy, gateway, steam, telemetry, wake};
 
 pub struct Context {
     pub machine: Machine,
@@ -66,6 +66,8 @@ pub fn handle(context: &Context, envelope: &Envelope, on_event: OnEvent) -> Resu
             json(wake::inspect::setup(machine, interface.as_deref(), *reconnect, dry_run)?)
         }
         Request::WakeRestore => json(wake::inspect::restore(machine)?),
+        Request::GatewayKey => json(gateway::public_key(machine)?),
+        Request::Leases => json(gateway::leases(config)?),
         Request::ServerLogs { server, follow, lines } => {
             logs::stream(context.service(server)?.log_command(*follow, *lines), on_event).and_then(json)
         }
@@ -114,6 +116,7 @@ fn supports_dry_run(request: &Request) -> bool {
             | Request::DisplayOn
             | Request::Recover
             | Request::WakeRestore
+            | Request::GatewayKey
             | Request::Restore { .. }
             | Request::AgentAdmission { .. }
             | Request::AgentDeploy { .. }

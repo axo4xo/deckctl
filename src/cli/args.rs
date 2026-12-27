@@ -292,10 +292,17 @@ pub enum InternalCommand {
     Selftest,
     MergeConfig,
     Teardown,
-    Job { id: String },
-    Restore { generation: u64 },
+    Job {
+        id: String,
+    },
+    Restore {
+        generation: u64,
+    },
     Guard,
+    /// Forced command of the Deck's key on the gateway
     Route,
+    /// Forced command of the Mac's key on a wake relay
+    WakeRelay,
 }
 
 #[derive(Debug, Clone, Copy, Args)]
@@ -458,6 +465,8 @@ impl McCommand {
 pub enum NetCommand {
     /// What is configured and what is open
     Status,
+    /// Create the Deck's gateway key and print what to run on the gateway
+    Setup,
     /// Check an address the way a player reaches it
     Test {
         address: Option<String>,

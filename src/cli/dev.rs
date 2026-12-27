@@ -81,8 +81,8 @@ pub fn sync(app: &App, profile: &str, accept_deletions: bool) -> Result<()> {
         app.show(&preview, |c| dev_view::changes(c, true));
         if blocked && !app.global.dry_run {
             return Err(Error::refused(format!(
-                "{} files would be deleted, nothing was changed",
-                preview.deleted.len()
+                "{} would be deleted, nothing was changed",
+                dev_view::files(preview.deleted.len())
             ))
             .hint("check the list, then add --yes"));
         }

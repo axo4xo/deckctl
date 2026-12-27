@@ -4,6 +4,7 @@ mod args;
 mod dev;
 mod dev_view;
 mod flow;
+mod net;
 mod output;
 mod remote;
 mod run;

@@ -1,0 +1,2 @@
+# One line in ~/.ssh/authorized_keys on the relay. Use a key that exists only for this purpose.
+restrict,command="/home/USER/.local/bin/deckctl internal wake-relay" ssh-ed25519 AAAA... deckctl-wake
